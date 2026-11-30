@@ -59,7 +59,7 @@ sudo make install
 yay -S opentracker-cli
 ```
 
-The current stable release is `1.5.1`. The AUR package `opentracker-cli` may not yet match this release.
+This source tree builds OpenTracker `1.5.2`. The AUR package `opentracker-cli` may be on an earlier version.
 
 ## Usage
 
@@ -125,7 +125,11 @@ Run `opentracker login cliproxyapi` to enter the management key at a hidden term
 
 For automation, set `OPENTRACKER_CLIPROXYAPI_KEY`. This environment variable takes precedence over the saved key. The default management URL is `http://127.0.0.1:8317`. Set `OPENTRACKER_CLIPROXYAPI_URL` to change it. HTTP is accepted only for loopback hosts. Remote hosts must use HTTPS. The client does not follow redirects. Set the URL in both the login and fetch environments when using a non-default endpoint. If no key is configured, `fetch cliproxyapi` reports the login command and environment variable to use.
 
-`opentracker fetch cliproxyapi` fetches active Codex and Claude credentials exposed by CLIProxyAPI's v8 management API. `opentracker fetch codex` keeps the local Codex result and appends proxy Codex accounts. When a local and proxy Codex account have the same non-empty authoritative ChatGPT account ID, the accounts are deduplicated. If the matching proxy account has an email and the local result does not, OpenTracker copies that email to the local result. It keeps any email already present in the local result. A proxy email is personal information and a display label, not a stable account identity; matching emails alone never trigger deduplication. `fetch all` deduplicates matching Codex accounts but does not copy the proxy email onto the local result. `opentracker fetch claude` keeps the local Claude result when configured and appends proxy Claude accounts. Proxy results use provider `cliproxyapi` and include `accountProvider` to identify the upstream service. CLIProxyAPI does not provide a reliable Claude account ID, so Claude results remain separate even when emails match. Local Claude OAuth results do not include an email; a proxy Claude result may include one if CLIProxyAPI returns it.
+`opentracker fetch cliproxyapi` lists each active Codex or Claude credential exposed by CLIProxyAPI's v8 management API that returns usage successfully. Codex credentials that share a ChatGPT account ID, such as seats in the same Business workspace, remain separate.
+
+`opentracker fetch codex` combines local Codex usage with proxy Codex accounts. If the local ChatGPT account ID matches exactly one proxy credential with an unambiguous account ID and auth index, OpenTracker combines them into one result. If the ID is shared or the match is ambiguous, the local result and the proxy entries stay separate. When merging, OpenTracker fills in a missing local email from the matching proxy credential. `fetch all` uses the same matching rule but does not copy the proxy email. Email is a display label, not an account identifier.
+
+`opentracker fetch claude` keeps the local Claude result when configured and appends proxy Claude accounts. Proxy results use provider `cliproxyapi` and include `accountProvider` to identify the upstream service. CLIProxyAPI does not provide a reliable Claude account ID, so Claude results remain separate even when emails match. Local Claude OAuth results do not include an email; a proxy Claude result may include one if CLIProxyAPI returns it.
 
 Successful accounts go to stdout as JSON. Per-account failures go to stderr with a safe account-list ordinal, and the command exits with an error status if any account fails. A CLIProxyAPI 429 response asks you to retry later. OpenTracker does not refresh proxy tokens. `fetch all` fetches proxy accounts once and does not repeat them through the Codex or Claude fetch. It prints separate JSON arrays for provider groups, not one combined JSON document. Codex, proxy and combined results bypass cache; Claude's local rate-limit cooldown still applies.
 

@@ -273,7 +273,7 @@ func (a *App) fetchAllWithProvider(ctx context.Context, force bool, getProvider 
 			for _, account := range accounts {
 				switch account.AccountProvider {
 				case "codex":
-					if localCodexFetched && localCodexID != "" && account.ID == localCodexID {
+					if localCodexFetched && matchesLocalCodexAccount(account, localCodexID) {
 						localResult := model.ProviderResult{Provider: "codex", Usage: localCodexUsage}
 						mergeProxyResetCredits(&localResult, account.Usage)
 						mergeProxyResetTarget(&localResult, account, localCodexID)
@@ -351,9 +351,8 @@ func (a *App) fetchCodexAccounts(ctx context.Context, includeLocal bool, force b
 			fmt.Fprintf(os.Stderr, "error fetching CLIProxyAPI accounts: %v\n", err)
 			failures++
 		} else {
-			seenIDs := make(map[string]struct{}, len(accounts))
 			for _, account := range accounts {
-				if localFetched && includeLocal && account.ID != "" && localID != "" && account.ID == localID {
+				if localFetched && matchesLocalCodexAccount(account, localID) {
 					mergeProxyResetCredits(&results[0], account.Usage)
 					mergeProxyResetTarget(&results[0], account, localID)
 					if account.Email != "" {
@@ -370,12 +369,6 @@ func (a *App) fetchCodexAccounts(ctx context.Context, includeLocal bool, force b
 						}
 					}
 					continue
-				}
-				if account.ID != "" {
-					if _, exists := seenIDs[account.ID]; exists {
-						continue
-					}
-					seenIDs[account.ID] = struct{}{}
 				}
 				results = append(results, model.ProviderResult{Provider: "cliproxyapi", Usage: account})
 			}
@@ -398,6 +391,10 @@ func (a *App) fetchCodexAccounts(ctx context.Context, includeLocal bool, force b
 		return fmt.Errorf("one or more CLIProxyAPI accounts failed")
 	}
 	return nil
+}
+
+func matchesLocalCodexAccount(account cliproxyapi.Account, localID string) bool {
+	return account.AccountProvider == "codex" && account.ResetSelectorSafe && localID != "" && account.ID == localID
 }
 
 func localCodexAccountID(usage interface{}) string {

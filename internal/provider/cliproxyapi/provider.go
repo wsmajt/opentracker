@@ -270,18 +270,7 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 		}
 		return accounts[i].Email < accounts[j].Email
 	})
-	unique := accounts[:0]
-	seenIDs := make(map[string]struct{}, len(accounts))
-	for _, account := range accounts {
-		if account.AccountProvider == "codex" && account.ID != "" {
-			if _, exists := seenIDs[account.ID]; exists {
-				continue
-			}
-			seenIDs[account.ID] = struct{}{}
-		}
-		unique = append(unique, account)
-	}
-	return unique, failures, nil
+	return accounts, failures, nil
 }
 
 func fetchResetCredits(ctx context.Context, key, authIndex, accountID string) *codex.ResetCredits {

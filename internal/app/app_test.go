@@ -243,7 +243,7 @@ func TestCodexProxyCombinationAndFailures(t *testing.T) {
 		{name: "matching local identity", files: `{"files":[{"auth_index":"same","provider":"codex","chatgpt_account_id":"local-id"}]}`, localID: "local-id", wantProxy: 1, wantResults: 1},
 		{name: "local failure still returns proxy", files: `{"files":[{"auth_index":"same","provider":"codex","chatgpt_account_id":"local-id"}]}`, localID: "local-id", localError: errors.New("local unavailable"), wantProxy: 1, wantResults: 1, wantErr: true},
 		{name: "email does not deduplicate distinct accounts", files: `{"files":[{"auth_index":"a","provider":"codex","email":"same@example.test","chatgpt_account_id":"account-a"},{"auth_index":"b","provider":"codex","email":"same@example.test","chatgpt_account_id":"account-b"}]}`, wantProxy: 2, wantResults: 2, distinctExpected: 2},
-		{name: "matching proxy IDs deduplicate", files: `{"files":[{"auth_index":"a","provider":"codex","chatgpt_account_id":"account-a"},{"auth_index":"b","provider":"codex","chatgpt_account_id":"account-a"}]}`, wantProxy: 2, wantResults: 1},
+		{name: "matching proxy IDs remain separate", files: `{"files":[{"auth_index":"a","provider":"codex","chatgpt_account_id":"account-a"},{"auth_index":"b","provider":"codex","chatgpt_account_id":"account-a"}]}`, wantProxy: 2, wantResults: 2},
 		{name: "missing IDs remain separate", files: `{"files":[{"auth_index":"a","provider":"codex","email":"same@example.test"},{"auth_index":"b","provider":"codex","email":"same@example.test"}]}`, wantProxy: 2, wantResults: 2},
 		{name: "partial proxy account failure", files: `{"files":[{"auth_index":"good","provider":"codex"},{"name":"private-marker-one","auth_index":"bad-one","provider":"codex"},{"name":"private-marker-two","auth_index":"bad-two","provider":"codex"}]}`, wantProxy: 3, wantResults: 1, wantErr: true},
 	} {
@@ -620,6 +620,75 @@ func TestFetchAllSkipsSeparateCLIProxyAPIProvider(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("proxy API calls=%d, want one per account type", calls)
+	}
+}
+
+func TestSharedCodexSeatsStaySeparateFromLocalAccount(t *testing.T) {
+	for _, command := range []string{"cliproxyapi", "codex", "all"} {
+		for _, second := range []string{"seat-two", "bad-seat"} {
+			t.Run(command+"/"+second, func(t *testing.T) {
+				files := fmt.Sprintf(`{"files":[{"auth_index":"seat-one","provider":"codex","chatgpt_account_id":"team-id"},{"auth_index":%q,"provider":"codex","chatgpt_account_id":"team-id"}]}`, second)
+				a := isolatedClaudeProxyApp(t, files, nil, "")
+				t.Setenv("OPENTRACKER_CODEX_ACCESS_TOKEN", "fake-local-token")
+				getProvider := func(name string, _ *config.Config) (provider.Provider, error) {
+					if name != "codex" || command == "cliproxyapi" {
+						t.Fatalf("unexpected local provider: %s", name)
+					}
+					return &fakeCodexProvider{accountID: "team-id"}, nil
+				}
+				out, stderr, err := captureFetchOutput(t, func() error {
+					if command == "all" {
+						return a.fetchAllWithProvider(t.Context(), false, getProvider)
+					}
+					return a.fetchOneWithProvider(t.Context(), command, false, false, getProvider)
+				})
+				partial := second == "bad-seat"
+				if (err != nil) != partial || (partial && !strings.Contains(stderr, "account #2")) {
+					t.Fatalf("partial=%t, err=%v, stderr=%q", partial, err, stderr)
+				}
+				decoder := json.NewDecoder(strings.NewReader(out))
+				localCount := 0
+				seats := map[string]int{}
+				for {
+					var results []model.ProviderResult
+					if err := decoder.Decode(&results); err == io.EOF {
+						break
+					} else if err != nil {
+						t.Fatalf("decode output: %v; output=%q", err, out)
+					}
+					for _, result := range results {
+						usage := result.Usage.(map[string]any)
+						if _, present := usage["resetTarget"]; present {
+							t.Fatalf("ambiguous account has a reset target: %#v", usage)
+						}
+						switch result.Provider {
+						case "codex":
+							localCount++
+							if _, present := usage["resetCredits"]; present {
+								t.Fatalf("local account inherited reset credits: %#v", usage)
+							}
+						case "cliproxyapi":
+							if usage["accountId"] != "team-id" || usage["accountProvider"] != "codex" {
+								t.Fatalf("unexpected proxy seat: %#v", usage)
+							}
+							seats[usage["authIndex"].(string)]++
+						default:
+							t.Fatalf("unexpected result provider: %s", result.Provider)
+						}
+					}
+				}
+				wantLocal, wantSeats := 1, 2
+				if command == "cliproxyapi" {
+					wantLocal = 0
+				}
+				if partial {
+					wantSeats = 1
+				}
+				if localCount != wantLocal || len(seats) != wantSeats || seats["seat-one"] != 1 || (!partial && seats[second] != 1) {
+					t.Fatalf("local results=%d, seats=%v, output=%s", localCount, seats, out)
+				}
+			})
+		}
 	}
 }
 

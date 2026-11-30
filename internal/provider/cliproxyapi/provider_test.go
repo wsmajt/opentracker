@@ -428,7 +428,7 @@ func TestFetchEmitsOnlyVerifiedResetTargets(t *testing.T) {
 	}{
 		{name: "single credential", files: `{"files":[{"auth_index":"one","provider":"codex","chatgpt_account_id":"acct-a"}]}`, wantCount: 1, wantSafe: 1},
 		{name: "duplicate auth index", files: `{"files":[{"auth_index":"same","provider":"codex","chatgpt_account_id":"acct-a"},{"auth_index":"same","provider":"codex","chatgpt_account_id":"acct-b"}]}`, wantCount: 2},
-		{name: "duplicate account ID", files: `{"files":[{"auth_index":"one","provider":"codex","chatgpt_account_id":"acct-a"},{"auth_index":"two","provider":"codex","chatgpt_account_id":"acct-a"}]}`, wantCount: 1},
+		{name: "duplicate account ID", files: `{"files":[{"auth_index":"one","provider":"codex","chatgpt_account_id":"acct-a"},{"auth_index":"two","provider":"codex","chatgpt_account_id":"acct-a"}]}`, wantCount: 2},
 		{name: "conflicting auth fields", files: `{"files":[{"auth_index":"one","authIndex":"two","provider":"codex","chatgpt_account_id":"acct-a"}]}`, wantCount: 1},
 		{name: "top-level token claim with empty auth object", files: `{"files":[{"auth_index":"one","provider":"codex","id_token":{"chatgpt_account_id":"acct-a","https://api.openai.com/auth":{}}}]}`, wantCount: 1, wantSafe: 1},
 		{name: "empty snake-case token claim with camel-case claim", files: `{"files":[{"auth_index":"one","provider":"codex","id_token":{"chatgpt_account_id":"","chatgptAccountId":"acct-a"}}]}`, wantCount: 1, wantSafe: 1},
