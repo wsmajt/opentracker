@@ -21,7 +21,105 @@ import (
 	"opentracker/internal/provider"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
+	"opentracker/internal/provider/openrouter"
 )
+
+func TestMain(m *testing.M) {
+	keyring.MockInit()
+	if err := os.Unsetenv(openrouter.EnvKey); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+func TestOpenRouterFetchBypassesCache(t *testing.T) {
+	c := cache.New(t.TempDir())
+	if err := c.Set(openrouter.Name, []model.ProviderResult{{Provider: openrouter.Name, Usage: "stale"}}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{config: &config.Config{}, cache: c}
+	calls := 0
+	for _, force := range []bool{false, true} {
+		out, _, err := captureFetchOutput(t, func() error {
+			return a.fetchOneWithProvider(t.Context(), openrouter.Name, force, false, func(string, *config.Config) (provider.Provider, error) {
+				return &fakeCodexProvider{calls: &calls, usage: openrouter.Usage{Currency: "USD"}}, nil
+			})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var results []struct {
+			Provider string
+			Usage    openrouter.Usage
+		}
+		if err := json.Unmarshal([]byte(out), &results); err != nil || len(results) != 1 || results[0].Provider != openrouter.Name || results[0].Usage.Currency != "USD" {
+			t.Fatalf("unexpected fetch result %q: %v", out, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("fetch ran %d times; want 2", calls)
+	}
+	var cached []model.ProviderResult
+	if !c.Get(openrouter.Name, &cached) || len(cached) != 1 || cached[0].Usage != "stale" {
+		t.Fatal("fetch changed the existing cache entry")
+	}
+}
+
+func TestExplicitOpenRouterFetchReportsKeyringFailure(t *testing.T) {
+	t.Setenv(openrouter.EnvKey, "")
+	keyring.MockInitWithError(errors.New("private keyring diagnostic"))
+	t.Cleanup(keyring.MockInit)
+	a := &App{config: &config.Config{}, cache: cache.New(t.TempDir())}
+	out, _, err := captureFetchOutput(t, func() error {
+		return a.Fetch(t.Context(), openrouter.Name, false)
+	})
+	if out != "" || err == nil || !strings.Contains(err.Error(), "unlock or configure the system keyring") || strings.Contains(err.Error(), "private keyring diagnostic") {
+		t.Fatalf("unexpected fetch output %q or error: %v", out, err)
+	}
+}
+
+func TestFetchAllReportsOpenRouterFailureAndKeepsOtherResults(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keyring locked=%t", locked), func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
+			t.Setenv("OPENTRACKER_CODEX_ACCESS_TOKEN", "test-codex-token")
+			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude"))
+			t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+			t.Setenv("OPENTRACKER_CLAUDE_ACCESS_TOKEN", "")
+			t.Setenv(cliproxyapi.EnvKey, "")
+			t.Setenv(openrouter.EnvKey, "test-openrouter-token")
+			want := "OpenRouter request failed"
+			if locked {
+				t.Setenv(openrouter.EnvKey, "")
+				keyring.MockInitWithError(errors.New("private keyring diagnostic"))
+				t.Cleanup(keyring.MockInit)
+				want = "unlock or configure the system keyring"
+			}
+			calls := 0
+			a := &App{config: &config.Config{}, cache: cache.New(t.TempDir())}
+			out, stderr, err := captureFetchOutput(t, func() error {
+				return a.fetchAllWithProvider(t.Context(), false, func(name string, cfg *config.Config) (provider.Provider, error) {
+					switch name {
+					case openrouter.Name:
+						calls++
+						if !locked {
+							return &fakeCodexProvider{err: errors.New(want)}, nil
+						}
+					case "codex":
+						return &fakeCodexProvider{usage: "codex result"}, nil
+					}
+					return provider.Get(name, cfg)
+				})
+			})
+			if err == nil || calls != 1 || !strings.Contains(stderr, "error fetching openrouter:") || !strings.Contains(stderr, want) || strings.Contains(stderr, "private keyring diagnostic") || !strings.Contains(out, "codex result") {
+				t.Fatalf("calls=%d, error=%v, stdout=%q, stderr=%q", calls, err, out, stderr)
+			}
+		})
+	}
+}
 
 func TestOpenCodeProviderErrorPrecedesLegacyCache(t *testing.T) {
 	cacheDir := t.TempDir()
@@ -602,7 +700,7 @@ func TestStoredCLIProxyKeyringFailureDoesNotHideLocalCodexResult(t *testing.T) {
 	}
 }
 
-func TestFetchAllSkipsSeparateCLIProxyAPIProvider(t *testing.T) {
+func TestFetchAllSkipsUnconfiguredOpenRouterAndDoesNotRefetchCLIProxyAPI(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
@@ -611,15 +709,20 @@ func TestFetchAllSkipsSeparateCLIProxyAPIProvider(t *testing.T) {
 	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
 	t.Setenv("OPENTRACKER_CLAUDE_ACCESS_TOKEN", "placeholder")
 	_ = os.Unsetenv("OPENTRACKER_CLAUDE_ACCESS_TOKEN")
+	t.Setenv(openrouter.EnvKey, "")
+	keyring.MockInit()
 	calls := 0
 	proxyTestServer(t, `{"files":[{"auth_index":"one","type":"codex"},{"auth_index":"two","type":"claude"}]}`, &calls)
 	a := &App{config: &config.Config{Providers: map[string]json.RawMessage{}}, cache: cache.New(t.TempDir())}
-	_, _, err := captureFetchOutput(t, func() error { return a.fetchAll(context.Background(), false) })
+	_, stderr, err := captureFetchOutput(t, func() error { return a.fetchAll(context.Background(), false) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
 		t.Fatalf("proxy API calls=%d, want one per account type", calls)
+	}
+	if !strings.Contains(stderr, "skipping openrouter: provider is not configured") {
+		t.Fatalf("fetch all did not skip OpenRouter: %q", stderr)
 	}
 }
 
@@ -631,6 +734,9 @@ func TestSharedCodexSeatsStaySeparateFromLocalAccount(t *testing.T) {
 				a := isolatedClaudeProxyApp(t, files, nil, "")
 				t.Setenv("OPENTRACKER_CODEX_ACCESS_TOKEN", "fake-local-token")
 				getProvider := func(name string, _ *config.Config) (provider.Provider, error) {
+					if name == openrouter.Name && command == "all" {
+						return nil, openrouter.ErrNotConfigured
+					}
 					if name != "codex" || command == "cliproxyapi" {
 						t.Fatalf("unexpected local provider: %s", name)
 					}
@@ -718,6 +824,9 @@ func TestFetchAllDeduplicatesCodexOnlyAfterSuccessfulLocalFetch(t *testing.T) {
 			localCalls := 0
 			out, stderr, err := captureFetchOutput(t, func() error {
 				return a.fetchAllWithProvider(context.Background(), false, func(name string, _ *config.Config) (provider.Provider, error) {
+					if name == openrouter.Name {
+						return nil, openrouter.ErrNotConfigured
+					}
 					if name != "codex" {
 						t.Fatalf("unexpected local provider construction: %s", name)
 					}

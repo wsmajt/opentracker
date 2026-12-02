@@ -1,11 +1,11 @@
 # OpenTracker
 
-A lightweight CLI tool for tracking AI provider usage limits. It supports OpenCode, Codex, and Claude Code OAuth usage.
+A lightweight CLI tool for tracking AI provider usage limits. It supports OpenCode, Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, and OpenRouter.
 
 ## Features
 
 - **Usage tracking** - Monitor rolling, weekly, and monthly usage percentages
-- **Multiple providers** - OpenCode (Go/Zen plans), Codex, and Claude Code OAuth
+- **Multiple providers** - OpenCode (Go/Zen plans), Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, and OpenRouter
 - **Multiple plans** - Support for different OpenCode plans (go, zen) sharing the same workspace and cookies
 - **Verified setup** - Detects the OpenCode workspace from the imported authenticated browser session before saving configuration
 - **Automatic cookie import** - Scans Chrome, Firefox, Zen Browser, and more for session cookies
@@ -33,11 +33,15 @@ opentracker login cliproxyapi
 # Claude Code OAuth (uses existing Claude Code credentials)
 opentracker login claude
 
+# Save an OpenRouter API key in the system keyring
+opentracker login openrouter
+
 # Fetch usage
 opentracker fetch opencode-go
 opentracker fetch codex
 opentracker fetch cliproxyapi
 opentracker fetch claude
+opentracker fetch openrouter
 
 # Show today's local OpenCode totals
 opentracker stats opencode
@@ -71,6 +75,7 @@ This source tree builds OpenTracker `1.5.2`. The AUR package `opentracker-cli` m
 opentracker fetch opencode-go
 opentracker fetch codex
 opentracker fetch claude
+opentracker fetch openrouter
 
 # Force refresh (skip cache)
 opentracker fetch opencode-go --force
@@ -116,7 +121,7 @@ OpenCode session cookies are stored in the operating system keyring; OpenTracker
 
 The keyring must be available and unlocked when logging in and fetching OpenCode usage. If it is locked or unavailable, unlock or configure your desktop/system keyring and retry; OpenTracker will report an error rather than saving credentials in plaintext. Keyring storage reduces accidental exposure but is not protection from malware or other code running as the same user.
 
-OpenCode and local Claude fetch results are cached for 90 seconds. Codex, CLIProxyAPI, and combined fetches bypass the usage cache. Use `--force` to skip the cache for providers that use it. A successful OpenCode login clears both OpenCode plan caches.
+OpenCode and local Claude fetch results are cached for 90 seconds. Codex, CLIProxyAPI, OpenRouter, and combined fetches bypass the usage cache. Use `--force` to skip the cache for providers that use it. A successful OpenCode login clears both OpenCode plan caches.
 
 **Codex** will run the `codex login` command. After authentication completes, you can fetch usage with `opentracker fetch codex`.
 
@@ -172,6 +177,44 @@ The reset command requires a resolvable ChatGPT account ID and a CLIProxyAPI man
 **Claude** reuses the access token from `~/.claude/.credentials.json` and does not start Claude Code or modify its files. Set `CLAUDE_CONFIG_DIR` or `CLAUDE_SECURESTORAGE_CONFIG_DIR` when Claude Code uses a custom config directory. You can instead set `OPENTRACKER_CLAUDE_ACCESS_TOKEN`. An explicitly set token takes precedence, and the API response determines whether it is accepted. OpenTracker does not fall back to a credentials file when the environment variable is set. macOS keychain-only credentials are not supported. The usage endpoint is private to Claude Code and may change. OpenTracker does not refresh tokens, and expired credentials require signing in with Claude Code again. A 429 response creates a credential-specific cooldown that also applies to forced fetches.
 
 Claude output includes `fiveHour` and `sevenDay` windows, plus `sonnet` and `opus` windows when the API returns them. Each window has `usedPercent`, `resetsAt` when supplied, and `windowSeconds`. Plan metadata may appear as `plan`; `source` is `claude-oauth`.
+
+### OpenRouter
+
+Run `opentracker login openrouter` and paste a regular OpenRouter API key at the hidden terminal prompt. Login requires an interactive terminal and an available, unlocked system keyring. OpenTracker verifies the key with OpenRouter before saving it and rejects management and provisioning keys; use a regular API key. The key is stored only in the system keyring, not in the config file or command history.
+
+For automation, set `OPENTRACKER_OPENROUTER_API_KEY`. This environment variable takes precedence over the saved key. If no key is configured, `fetch openrouter` reports the login command and environment variable to use.
+
+`opentracker fetch openrouter` reads the current key's reported spend and spend limit from OpenRouter's key API (`https://openrouter.ai/api/v1/key`). The result's `usage` object always includes `currency` (`USD`); every other field is reported only when OpenRouter returns it:
+
+- `spendUsd` is the key's lifetime spend; `dailySpendUsd`, `weeklySpendUsd`, and `monthlySpendUsd` are the current UTC day, week, and month as OpenRouter reports them.
+- `hasLimit` and `limitUsd` describe the key's spend limit. `hasLimit` is `true` together with `limitUsd` when a limit is set, and `false` without `limitUsd` when OpenRouter explicitly reports the key as uncapped. When `hasLimit` is omitted, the limit state is unknown.
+- `remainingUsd` is the remaining spend before the limit, reported independently as OpenRouter returns it.
+- `limitReset` is the limit's reset cadence (`daily`, `weekly`, or `monthly`) when OpenRouter reports a recognized one.
+- `includesByok` is reported when OpenRouter states whether external bring-your-own-key usage counts toward the limit.
+
+Omitted fields mean OpenRouter did not report a value, not zero. A key response containing no spend or limit data at all is rejected as an error. For example, with a monthly limit set:
+
+```json
+[
+  {
+    "provider": "openrouter",
+    "usage": {
+      "currency": "USD",
+      "spendUsd": 12.34,
+      "dailySpendUsd": 1.25,
+      "weeklySpendUsd": 8.4,
+      "monthlySpendUsd": 12.34,
+      "hasLimit": true,
+      "limitUsd": 50,
+      "remainingUsd": 37.66,
+      "limitReset": "monthly",
+      "includesByok": false
+    }
+  }
+]
+```
+
+This is the current key's reported usage, not a prepaid-credit balance and not OpenRouter's account spend history. OpenRouter fetches bypass the usage cache, like Codex: usage belongs to the key, which may change between calls, so each fetch contacts OpenRouter. A rejected key or an HTTP 429 is reported as an error; 429 asks you to retry later. `fetch all` includes OpenRouter when a key is configured and skips it otherwise.
 
 ### Example output
 

@@ -24,6 +24,7 @@ import (
 	"opentracker/internal/provider/claude"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/opencode"
+	"opentracker/internal/provider/openrouter"
 )
 
 var verbose bool
@@ -47,6 +48,8 @@ var loginCmd = &cobra.Command{
 			return loginCLIProxyAPI()
 		case "claude":
 			return loginClaude()
+		case openrouter.Name:
+			return loginOpenRouter(cmd.Context(), cmd.ErrOrStderr())
 		case "opencode":
 			url = "https://opencode.ai/console/login"
 		default:
@@ -91,6 +94,27 @@ var loginCmd = &cobra.Command{
 
 		return nil
 	},
+}
+
+func loginOpenRouter(ctx context.Context, prompt io.Writer) error {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return fmt.Errorf("OpenRouter login requires an interactive terminal; set %s for automation", openrouter.EnvKey)
+	}
+	if _, err := fmt.Fprint(prompt, "OpenRouter API key: "); err != nil {
+		return fmt.Errorf("cannot show OpenRouter key prompt")
+	}
+	key, err := term.ReadPassword(fd)
+	_, _ = fmt.Fprintln(prompt)
+	if err != nil {
+		return fmt.Errorf("cannot read OpenRouter API key from the terminal")
+	}
+	defer clear(key)
+	if err := openrouter.SaveKey(ctx, string(key), openrouter.NewCredentialStore()); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(prompt, "OpenRouter API key saved in the system keyring.")
+	return nil
 }
 
 func loginCLIProxyAPI() error {

@@ -93,6 +93,8 @@ func providerLoginDescription(name string) string {
 		return "Use existing Claude Code OAuth credentials"
 	case "opencode":
 		return "Open opencode.ai and import browser cookies"
+	case "openrouter":
+		return "Save an OpenRouter API key in the system keyring"
 	default:
 		return ""
 	}

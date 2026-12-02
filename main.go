@@ -8,6 +8,7 @@ import (
 	_ "opentracker/internal/provider/cliproxyapi"
 	_ "opentracker/internal/provider/codex"
 	_ "opentracker/internal/provider/opencode"
+	_ "opentracker/internal/provider/openrouter"
 )
 
 var version = "dev"
