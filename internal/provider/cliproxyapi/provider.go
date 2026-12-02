@@ -450,23 +450,8 @@ func strictTokenAccountIDs(value any) ([]string, bool) {
 	if value == nil {
 		return nil, true
 	}
-	var claims map[string]any
-	switch v := value.(type) {
-	case map[string]any:
-		claims = v
-	case string:
-		parts := strings.Split(v, ".")
-		if len(parts) < 2 {
-			return nil, false
-		}
-		raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-		if err != nil {
-			raw, err = base64.URLEncoding.DecodeString(parts[1])
-		}
-		if err != nil || json.Unmarshal(raw, &claims) != nil || claims == nil {
-			return nil, false
-		}
-	default:
+	claims, ok := decodeCredentialClaims(value)
+	if !ok {
 		return nil, false
 	}
 	ids := make([]string, 0, 4)
@@ -501,6 +486,27 @@ func strictTokenAccountIDs(value any) ([]string, bool) {
 	return ids, valid
 }
 
+func decodeCredentialClaims(value any) (map[string]any, bool) {
+	switch v := value.(type) {
+	case map[string]any:
+		return v, true
+	case string:
+		parts := strings.Split(v, ".")
+		if len(parts) < 2 {
+			return nil, false
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			raw, err = base64.URLEncoding.DecodeString(parts[1])
+		}
+		var claims map[string]any
+		if err == nil && json.Unmarshal(raw, &claims) == nil && claims != nil {
+			return claims, true
+		}
+	}
+	return nil, false
+}
+
 func credentialKind(c credential) string {
 	for _, raw := range []string{c.Provider, c.Type} {
 		kind := strings.ToLower(strings.TrimSpace(raw))
@@ -526,6 +532,15 @@ func requestDetails(kind string, c credential) (map[string]string, string) {
 		headers["Chatgpt-Account-Id"] = id
 	}
 	return headers, usageURL
+}
+
+type managementHTTPError int
+
+func (status managementHTTPError) Error() string {
+	if status == http.StatusTooManyRequests {
+		return "CLIProxyAPI rate limited the management request (HTTP 429); retry later"
+	}
+	return fmt.Sprintf("CLIProxyAPI returned HTTP %d", status)
 }
 
 func managementRequest(ctx context.Context, key, method, path string, data any) ([]byte, error) {
@@ -563,10 +578,7 @@ func managementRequest(ctx context.Context, key, method, path string, data any) 
 		return nil, fmt.Errorf("CLIProxyAPI response exceeds size limit")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if resp.StatusCode == http.StatusTooManyRequests {
-			return nil, fmt.Errorf("CLIProxyAPI rate limited the management request (HTTP 429); retry later")
-		}
-		return nil, fmt.Errorf("CLIProxyAPI returned HTTP %d", resp.StatusCode)
+		return nil, managementHTTPError(resp.StatusCode)
 	}
 	return result, nil
 }

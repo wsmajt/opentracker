@@ -10,6 +10,7 @@ A lightweight CLI tool for tracking AI provider usage limits. It supports OpenCo
 - **Verified setup** - Detects the OpenCode workspace from the imported authenticated browser session before saving configuration
 - **Automatic cookie import** - Scans Chrome, Firefox, Zen Browser, and more for session cookies
 - **Clean JSON output** - Pipe-friendly output for integration with other tools
+- **Codex subscriptions** - Best-effort subscription metadata for proxy Codex workspaces through CLIProxyAPI
 
 ## Quick Start
 
@@ -132,6 +133,14 @@ For automation, set `OPENTRACKER_CLIPROXYAPI_KEY`. This environment variable tak
 `opentracker fetch claude` keeps the local Claude result when configured and appends proxy Claude accounts. Proxy results use provider `cliproxyapi` and include `accountProvider` to identify the upstream service. CLIProxyAPI does not provide a reliable Claude account ID, so Claude results remain separate even when emails match. Local Claude OAuth results do not include an email; a proxy Claude result may include one if CLIProxyAPI returns it.
 
 Successful accounts go to stdout as JSON. Per-account failures go to stderr with a safe account-list ordinal, and the command exits with an error status if any account fails. A CLIProxyAPI 429 response asks you to retry later. OpenTracker does not refresh proxy tokens. `fetch all` fetches proxy accounts once and does not repeat them through the Codex or Claude fetch. It prints separate JSON arrays for provider groups, not one combined JSON document. Codex, proxy and combined results bypass cache; Claude's local rate-limit cooldown still applies.
+
+### Codex subscriptions
+
+`opentracker subscriptions codex` reports Codex subscription metadata for proxy credentials through CLIProxyAPI's v8 management API. It uses the same management key and URL configuration as `fetch cliproxyapi`, so no separate login is needed. It prints its own JSON document, separate from fetch output, with one entry per ChatGPT workspace rather than per credential.
+
+Each entry reports only metadata the upstream service returns: a `plan` and a billing cadence such as monthly or annual when recognized, an `activeUntil` period end, a `willRenew` flag only when the live endpoint returns one, and a `source` of `live` (confirmed through the subscriptions endpoint) or `token` (a period end embedded in the credential's token claims, which may not reflect the current subscription state). A missing `willRenew` means renewal is unknown; only the period end is confirmed. The command does not report exact next-payment dates and does not expose renewal or payment actions.
+
+The read is best-effort. A live read that fails or is unavailable falls back to token claims; a workspace confirmed by neither is omitted from stdout and counted in a warning on stderr. With no eligible Codex credentials, the command prints an empty list. It exits with an error only when workspaces were found but none could be read. A failed subscription lookup does not affect usage fetches. Output does not include the CLIProxyAPI management key or OAuth tokens.
 
 ### Codex manual reset credits
 
