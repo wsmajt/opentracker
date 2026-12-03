@@ -27,7 +27,7 @@ make build
 sudo make install
 ```
 
-Run `opentracker version` to check the installed CLI. This guide covers CLI `1.6.0` and AUR package release `1.6.0-1`.
+Run `opentracker version` to check the installed CLI. This guide describes the upcoming CLI `1.6.1`, planned for AUR as `1.6.1-1`. The install command above uses the version currently published on the AUR.
 
 ## Quick start
 
@@ -45,7 +45,7 @@ opentracker login codex
 opentracker fetch codex
 ```
 
-Once your providers are configured, get one JSON document across them:
+Once your providers are configured, get one JSON document across them (Antigravity requires a separate fetch):
 
 ```bash
 opentracker fetch all --format normalized
@@ -70,11 +70,13 @@ Use the provider ID with `opentracker fetch <provider>`. The [provider reference
 | GitHub Copilot | `copilot` | Personal AI credit usage for the current UTC month |
 | Kimi Code | `kimi` | Coding quota windows (experimental) |
 | Cursor | `cursor` | Personal plan usage from `cursor-agent login` (experimental, Linux only) |
+| Antigravity | `antigravity` | Model-group quota via signed-in `agy` 1.5.22 or later (experimental, explicit fetch only) |
 
 ## Documentation
 
 - [Provider reference](docs/providers.md) — authentication, per-provider examples and schemas, proxy accounts, and guarded Codex resets.
 - [Command guide](docs/commands.md) — fetch formats, normalized schema v1, local history, subscription dates, local OpenCode stats, and diagnostics.
+- [AUR release checklist](docs/releasing.md) — prepare and verify an `opentracker-cli` package update.
 - [GitHub Wiki](https://github.com/wsmajt/opentracker/wiki) — additional background, including [configuration](https://github.com/wsmajt/opentracker/wiki/Configuration) and the [provider system](https://github.com/wsmajt/opentracker/wiki/Providers).
 
 ## License
