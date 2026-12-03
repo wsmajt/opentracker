@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"opentracker/internal/config"
@@ -167,6 +169,95 @@ func TestFetchCodexResetCreditsFallback(t *testing.T) {
 	}
 }
 
+func TestFetchFinishesCoreUsageBeforeOptionalResetCredits(t *testing.T) {
+	for _, stop := range []string{"timeout", "upstream enrichment 429", "management enrichment 429", "upstream usage 429", "management usage 429"} {
+		t.Run(stop, func(t *testing.T) {
+			isolateProxyProviderEnvironment(t)
+			var mu sync.Mutex
+			var calls []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v8/management/credentials" {
+					_, _ = w.Write([]byte(`{"files":[{"auth_index":"z","provider":"codex","chatgpt_account_id":"acct-z"},{"auth_index":"a","provider":"codex","chatgpt_account_id":"acct-a"},{"auth_index":"b","provider":"codex","chatgpt_account_id":"acct-b"}]}`))
+					return
+				}
+				var request apiCallRequest
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+					return
+				}
+				mu.Lock()
+				calls = append(calls, request.URL+" "+request.AuthIndex)
+				mu.Unlock()
+				switch request.URL {
+				case usageURL:
+					if request.AuthIndex == "a" {
+						switch stop {
+						case "upstream usage 429":
+							_, _ = w.Write([]byte(`{"status_code":429}`))
+							return
+						case "management usage 429":
+							w.WriteHeader(http.StatusTooManyRequests)
+							return
+						}
+					}
+					_, _ = w.Write([]byte(`{"status_code":200,"body":{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":25}},"rate_limit_reset_credits":{"available_count":2,"applicable_available_count":1}}}`))
+				case resetCreditsURL:
+					if request.AuthIndex != "z" {
+						t.Errorf("unexpected enrichment for %q", request.AuthIndex)
+						return
+					}
+					switch stop {
+					case "timeout":
+						<-r.Context().Done()
+					case "upstream enrichment 429":
+						_, _ = w.Write([]byte(`{"status_code":429}`))
+					case "management enrichment 429":
+						w.WriteHeader(http.StatusTooManyRequests)
+					}
+				default:
+					t.Errorf("unexpected upstream URL %q", request.URL)
+				}
+			}))
+			defer server.Close()
+			t.Setenv(EnvURL, server.URL)
+			t.Setenv(EnvKey, "management-test-key")
+
+			accounts, failures, err := FetchCodexWithConfig(t.Context(), &config.Config{})
+			wantIndexes := []string{"a", "b", "z"}
+			wantCalls := []string{usageURL + " z", usageURL + " a", usageURL + " b", resetCreditsURL + " z"}
+			wantFailures := 0
+			if strings.HasSuffix(stop, "usage 429") {
+				wantIndexes = wantIndexes[1:]
+				wantCalls = wantCalls[:3]
+				wantFailures = 1
+			}
+			if err != nil || len(failures) != wantFailures || len(accounts) != len(wantIndexes) {
+				t.Fatalf("accounts=%d failures=%v err=%v", len(accounts), failures, err)
+			}
+			if wantFailures != 0 && (failures[0].Account != 2 || failures[0].Provider != "codex") {
+				t.Fatalf("failure = %+v, want Codex credential 2", failures[0])
+			}
+			mu.Lock()
+			gotCalls := slices.Clone(calls)
+			mu.Unlock()
+			if !slices.Equal(gotCalls, wantCalls) {
+				t.Fatalf("requests = %v, want %v", gotCalls, wantCalls)
+			}
+			for i, idx := range wantIndexes {
+				account := accounts[i]
+				if account.AuthIndex != idx || account.ResetTarget == nil || account.ResetTarget.AuthIndex != idx || account.ResetTarget.AccountID != "acct-"+idx {
+					t.Fatalf("account %d = %+v, want reset target for %q", i, account, idx)
+				}
+				usage := account.Usage.(codex.UsageSnapshot)
+				credits := usage.ResetCredits
+				if usage.Primary == nil || credits == nil || credits.Available == nil || *credits.Available != 2 || credits.Applicable == nil || *credits.Applicable != 1 {
+					t.Fatalf("usage for %q = %+v; want core usage and inline reset credits", idx, usage)
+				}
+			}
+		})
+	}
+}
+
 func TestFetchCodexResetCreditsWithoutQuotaWindows(t *testing.T) {
 	isolateProxyProviderEnvironment(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +318,7 @@ func TestFetchMixedCodexAndClaudeCredentials(t *testing.T) {
 	if len(calls) != 3 {
 		t.Fatalf("api-call count=%d want 3", len(calls))
 	}
-	claudeCall := calls[2]
+	claudeCall := calls[1]
 	if claudeCall["url"] != claudeUsageURL || claudeCall["authIndex"] != "claude-1" {
 		t.Fatalf("unexpected Claude request: %#v", claudeCall)
 	}

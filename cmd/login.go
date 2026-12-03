@@ -25,6 +25,7 @@ import (
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/opencode"
 	"opentracker/internal/provider/openrouter"
+	"opentracker/internal/provider/zai"
 )
 
 var verbose bool
@@ -50,6 +51,8 @@ var loginCmd = &cobra.Command{
 			return loginClaude()
 		case openrouter.Name:
 			return loginOpenRouter(cmd.Context(), cmd.ErrOrStderr())
+		case zai.Name:
+			return loginZAI(cmd.Context(), cmd.ErrOrStderr())
 		case "opencode":
 			url = "https://opencode.ai/console/login"
 		default:
@@ -114,6 +117,27 @@ func loginOpenRouter(ctx context.Context, prompt io.Writer) error {
 		return err
 	}
 	_, _ = fmt.Fprintln(prompt, "OpenRouter API key saved in the system keyring.")
+	return nil
+}
+
+func loginZAI(ctx context.Context, prompt io.Writer) error {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return fmt.Errorf("z.ai login requires an interactive terminal; set %s for automation", zai.EnvKey)
+	}
+	if _, err := fmt.Fprint(prompt, "z.ai Global API key: "); err != nil {
+		return fmt.Errorf("cannot show z.ai key prompt")
+	}
+	key, err := term.ReadPassword(fd)
+	defer clear(key)
+	_, _ = fmt.Fprintln(prompt)
+	if err != nil {
+		return fmt.Errorf("cannot read z.ai API key from the terminal")
+	}
+	if err := zai.SaveKey(ctx, string(key), zai.NewCredentialStore()); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(prompt, "z.ai API key saved in the system keyring.")
 	return nil
 }
 

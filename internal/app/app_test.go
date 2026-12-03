@@ -22,15 +22,73 @@ import (
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
 	"opentracker/internal/provider/openrouter"
+	"opentracker/internal/provider/zai"
 )
 
 func TestMain(m *testing.M) {
 	keyring.MockInit()
-	if err := os.Unsetenv(openrouter.EnvKey); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	for _, key := range []string{openrouter.EnvKey, zai.EnvKey} {
+		if err := os.Unsetenv(key); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 	os.Exit(m.Run())
+}
+
+func TestZAIFetchBypassesCache(t *testing.T) {
+	c := cache.New(t.TempDir())
+	if err := c.Set(zai.Name, []model.ProviderResult{{Provider: zai.Name, Usage: "stale"}}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{config: &config.Config{}, cache: c}
+	for i, force := range []bool{false, true} {
+		plan := fmt.Sprintf("plan-%d", i)
+		out, _, err := captureFetchOutput(t, func() error {
+			return a.fetchOneWithProvider(t.Context(), zai.Name, force, false, func(string, *config.Config) (provider.Provider, error) {
+				return &fakeCodexProvider{usage: zai.Usage{Plan: plan}}, nil
+			})
+		})
+		if err != nil || !strings.Contains(out, `"provider": "zai"`) || !strings.Contains(out, plan) {
+			t.Fatalf("output = %q, error = %v", out, err)
+		}
+	}
+	var cached []model.ProviderResult
+	if !c.Get(zai.Name, &cached) || len(cached) != 1 || cached[0].Usage != "stale" {
+		t.Fatal("z.ai fetch changed the existing cache entry")
+	}
+}
+
+func TestFetchAllDistinguishesZAIFailureFromMissingKey(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("OPENTRACKER_CODEX_ACCESS_TOKEN", "test-codex-token")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	t.Setenv("OPENTRACKER_CLAUDE_ACCESS_TOKEN", "")
+	t.Setenv(cliproxyapi.EnvKey, "")
+	a := &App{config: &config.Config{}, cache: cache.New(t.TempDir())}
+	for _, failure := range []error{zai.ErrNotConfigured, errors.New("z.ai quota request failed")} {
+		out, stderr, err := captureFetchOutput(t, func() error {
+			return a.fetchAllWithProvider(t.Context(), false, func(name string, _ *config.Config) (provider.Provider, error) {
+				switch name {
+				case zai.Name:
+					return nil, failure
+				case openrouter.Name:
+					return nil, openrouter.ErrNotConfigured
+				default:
+					return &fakeCodexProvider{usage: "codex result"}, nil
+				}
+			})
+		})
+		wantFailure := failure != zai.ErrNotConfigured
+		prefix := "skipping zai:"
+		if wantFailure {
+			prefix = "error fetching zai:"
+		}
+		if (err != nil) != wantFailure || !strings.Contains(stderr, prefix) || !strings.Contains(out, "codex result") {
+			t.Fatalf("error = %v, stdout = %q, stderr = %q", err, out, stderr)
+		}
+	}
 }
 
 func TestOpenRouterFetchBypassesCache(t *testing.T) {
@@ -737,6 +795,9 @@ func TestSharedCodexSeatsStaySeparateFromLocalAccount(t *testing.T) {
 					if name == openrouter.Name && command == "all" {
 						return nil, openrouter.ErrNotConfigured
 					}
+					if name == zai.Name && command == "all" {
+						return nil, zai.ErrNotConfigured
+					}
 					if name != "codex" || command == "cliproxyapi" {
 						t.Fatalf("unexpected local provider: %s", name)
 					}
@@ -826,6 +887,9 @@ func TestFetchAllDeduplicatesCodexOnlyAfterSuccessfulLocalFetch(t *testing.T) {
 				return a.fetchAllWithProvider(context.Background(), false, func(name string, _ *config.Config) (provider.Provider, error) {
 					if name == openrouter.Name {
 						return nil, openrouter.ErrNotConfigured
+					}
+					if name == zai.Name {
+						return nil, zai.ErrNotConfigured
 					}
 					if name != "codex" {
 						t.Fatalf("unexpected local provider construction: %s", name)

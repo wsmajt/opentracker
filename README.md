@@ -1,16 +1,17 @@
 # OpenTracker
 
-A lightweight CLI tool for tracking AI provider usage limits. It supports OpenCode, Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, and OpenRouter.
+A lightweight CLI tool for tracking AI provider usage limits. It supports OpenCode, Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, OpenRouter, and experimental z.ai Global plans.
 
 ## Features
 
 - **Usage tracking** - Monitor rolling, weekly, and monthly usage percentages
-- **Multiple providers** - OpenCode (Go/Zen plans), Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, and OpenRouter
+- **Multiple providers** - OpenCode (Go/Zen plans), Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, OpenRouter, and experimental z.ai Global plans
 - **Multiple plans** - Support for different OpenCode plans (go, zen) sharing the same workspace and cookies
 - **Verified setup** - Detects the OpenCode workspace from the imported authenticated browser session before saving configuration
 - **Automatic cookie import** - Scans Chrome, Firefox, Zen Browser, and more for session cookies
 - **Clean JSON output** - Pipe-friendly output for integration with other tools
 - **Codex subscriptions** - Best-effort subscription metadata for proxy Codex workspaces through CLIProxyAPI
+- **Setup diagnostics** - `opentracker doctor` checks the running binary, keyring, and CLIProxyAPI setup without changing anything
 
 ## Quick Start
 
@@ -36,15 +37,22 @@ opentracker login claude
 # Save an OpenRouter API key in the system keyring
 opentracker login openrouter
 
+# Save a personal z.ai Global API key (experimental)
+opentracker login zai
+
 # Fetch usage
 opentracker fetch opencode-go
 opentracker fetch codex
 opentracker fetch cliproxyapi
 opentracker fetch claude
 opentracker fetch openrouter
+opentracker fetch zai
 
 # Show today's local OpenCode totals
 opentracker stats opencode
+
+# Check the running binary, keyring, and CLIProxyAPI setup
+opentracker doctor
 ```
 
 ## Installation
@@ -76,6 +84,7 @@ opentracker fetch opencode-go
 opentracker fetch codex
 opentracker fetch claude
 opentracker fetch openrouter
+opentracker fetch zai
 
 # Force refresh (skip cache)
 opentracker fetch opencode-go --force
@@ -121,9 +130,22 @@ OpenCode session cookies are stored in the operating system keyring; OpenTracker
 
 The keyring must be available and unlocked when logging in and fetching OpenCode usage. If it is locked or unavailable, unlock or configure your desktop/system keyring and retry; OpenTracker will report an error rather than saving credentials in plaintext. Keyring storage reduces accidental exposure but is not protection from malware or other code running as the same user.
 
-OpenCode and local Claude fetch results are cached for 90 seconds. Codex, CLIProxyAPI, OpenRouter, and combined fetches bypass the usage cache. Use `--force` to skip the cache for providers that use it. A successful OpenCode login clears both OpenCode plan caches.
+OpenCode and local Claude fetch results are cached for 90 seconds. Codex, CLIProxyAPI, OpenRouter, z.ai, and combined fetches bypass the usage cache. Use `--force` to skip the cache for providers that use it. A successful OpenCode login clears both OpenCode plan caches.
 
 **Codex** will run the `codex login` command. After authentication completes, you can fetch usage with `opentracker fetch codex`.
+
+### Diagnostics
+
+```bash
+opentracker doctor
+opentracker doctor --json
+```
+
+`opentracker doctor` checks the running binary, the OpenTracker config file, the system keyring, and the CLIProxyAPI setup without changing anything. The report shows the executable by filename and a location category (`system` for `/bin`, `/usr/bin`, or `/usr/local/bin`; `user-local` for `~/.local/bin`; `other` otherwise), never the full path. It also shows the OpenTracker version, whether the config file is readable, and whether the system keyring is available with readable credentials. No credentials or account details are printed, and config or keyring errors are reported without their underlying details.
+
+When a CLIProxyAPI management key is available — saved in the keyring or supplied through `OPENTRACKER_CLIPROXYAPI_KEY` — doctor also contacts the CLIProxyAPI management credentials list once and reports whether the endpoint is reachable and whether it accepts the key. The report notes when the key comes from the environment rather than the keyring. When CLIProxyAPI is not configured, the endpoint checks are reported as not checked rather than failed.
+
+Use it when a login or fetch fails and the cause is not obvious, for example after moving the binary, with a locked keyring, or when CLIProxyAPI does not respond. `--json` writes the same report as JSON for scripts. Local checks and the CLIProxyAPI probe are each bounded by a short timeout, so a locked keyring or an unresponsive endpoint interrupts the check instead of hanging it. The command exits 0 when all applicable checks pass, including when CLIProxyAPI is not configured, and exits 1 when a check fails or the report cannot be written.
 
 ### CLIProxyAPI accounts
 
@@ -149,7 +171,7 @@ The read is best-effort. A live read that fails or is unavailable falls back to 
 
 ### Codex manual reset credits
 
-Codex usage may include `resetCredits.available` and `resetCredits.applicable` when the service supplies them. Missing fields mean the count is unknown, not zero. Both local Codex and CLIProxyAPI fetches make a bounded, best-effort read of reset-credit details. A details count takes precedence when present, including a reported zero; a failed details request does not block usage output or replace an unknown count with zero. The `credits` list contains available Codex rate-limit credits returned by the endpoint, but may be capped and incomplete when `available` is larger than the list. `expiresAt` is an RFC3339 timestamp, `null` when the service says a credit does not expire, and omitted when expiry is unknown. For example:
+Codex usage may include `resetCredits.available` and `resetCredits.applicable` when the service supplies them. Missing fields mean the count is unknown, not zero. Both local Codex and CLIProxyAPI fetches make a bounded, best-effort read of reset-credit details. A details count takes precedence when present, including a reported zero; a failed details request does not block usage output or replace an unknown count with zero. In multi-seat proxy fetches, the per-seat usage pass completes first. Reset-credit details are read afterwards in one optional pass that shares a three-second budget across all seats; the pass is skipped while CLIProxyAPI is rate limiting, so quota results are not slowed further by reset-credit lookups. The `credits` list contains available Codex rate-limit credits returned by the endpoint, but may be capped and incomplete when `available` is larger than the list. `expiresAt` is an RFC3339 timestamp, `null` when the service says a credit does not expire, and omitted when expiry is unknown. For example:
 
 ```json
 "resetCredits": {
@@ -215,6 +237,21 @@ Omitted fields mean OpenRouter did not report a value, not zero. A key response 
 ```
 
 This is the current key's reported usage, not a prepaid-credit balance and not OpenRouter's account spend history. OpenRouter fetches bypass the usage cache, like Codex: usage belongs to the key, which may change between calls, so each fetch contacts OpenRouter. A rejected key or an HTTP 429 is reported as an error; 429 asks you to retry later. `fetch all` includes OpenRouter when a key is configured and skips it otherwise.
+
+### z.ai Global (experimental)
+
+Run `opentracker login zai` and paste a personal z.ai Global API key at the hidden terminal prompt. Login requires an interactive terminal and an available, unlocked system keyring. OpenTracker verifies the key against z.ai before saving it and stores it only in the system keyring, not in the config file or command history.
+
+For automation, set `OPENTRACKER_ZAI_API_KEY`. This environment variable takes precedence over the saved key. If no key is configured, `fetch zai` reports the login command and environment variable to use.
+
+`opentracker fetch zai` reads the key's quota from z.ai's Global usage endpoint. The result reports:
+
+- `plan` — the plan level, reported only when z.ai returns a recognized personal plan label (`lite`, `pro`, or `max`); unrecognized levels are omitted rather than guessed.
+- `fiveHour` and `weekly` windows, each with `usedPercent`, `resetsAt` when z.ai supplies a valid reset time, and `windowMinutes` (300 for the five-hour window, 10080 for the weekly window).
+
+Omitted windows mean z.ai did not report them in a form OpenTracker recognizes; a response with no recognized window is rejected as an error. A rejected key is reported as an error, and an HTTP 429 asks you to retry later.
+
+This provider is experimental and supports personal z.ai Global plans only. It has not yet been verified against a live z.ai Global account, and the quota endpoint or its response shape may change without notice, which can break fetches until OpenTracker is updated. z.ai fetches bypass the usage cache, like Codex and OpenRouter: usage belongs to the key, which may change between calls, so each fetch contacts z.ai. `fetch all` includes z.ai when a key is configured and skips it otherwise.
 
 ### Example output
 

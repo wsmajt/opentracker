@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"opentracker/internal/provider"
+	"opentracker/internal/provider/zai"
 )
 
 // SetupProviderHelp updates command help text with the current list of providers.
@@ -35,7 +36,7 @@ func printProviderList(action string) {
 		if action == "login" {
 			fmt.Printf("  %-12s %s\n", name, providerLoginDescription(name))
 		} else {
-			fmt.Printf("  %s\n", name)
+			fmt.Printf("  %s\n", providerFetchLabel(name))
 		}
 	}
 	if action == "fetch" {
@@ -62,7 +63,7 @@ func buildFetchLong(names []string) string {
 	b.WriteString("Fetch usage data from a provider.\n\n")
 	b.WriteString("Available providers:\n")
 	for _, name := range names {
-		fmt.Fprintf(&b, "  %s\n", name)
+		fmt.Fprintf(&b, "  %s\n", providerFetchLabel(name))
 	}
 	b.WriteString("\nUse 'all' to fetch from every configured provider.\n")
 	return b.String()
@@ -95,7 +96,16 @@ func providerLoginDescription(name string) string {
 		return "Open opencode.ai and import browser cookies"
 	case "openrouter":
 		return "Save an OpenRouter API key in the system keyring"
+	case zai.Name:
+		return "Save a personal z.ai Global API key in the system keyring (experimental)"
 	default:
 		return ""
 	}
+}
+
+func providerFetchLabel(name string) string {
+	if name == zai.Name {
+		return name + " (experimental; personal z.ai Global plans only)"
+	}
+	return name
 }

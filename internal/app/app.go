@@ -23,6 +23,7 @@ import (
 	"opentracker/internal/provider/codex"
 	"opentracker/internal/provider/opencode"
 	"opentracker/internal/provider/openrouter"
+	"opentracker/internal/provider/zai"
 )
 
 // App orchestrates configuration, caching, and provider execution.
@@ -99,7 +100,7 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 
 	// Ensure provider is configured before reading cache so auth-sensitive providers
 	// do not return data for a stale or different account.
-	if providerName != "claude" && providerName != openrouter.Name && !a.isConfigured(providerName) {
+	if providerName != "claude" && providerName != openrouter.Name && providerName != zai.Name && !a.isConfigured(providerName) {
 		if !prompt {
 			return fmt.Errorf("provider is not configured")
 		}
@@ -126,8 +127,8 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 
 	// Codex usage can reset outside OpenTracker, so cached results may be stale.
 	// Its legacy cache key is also shared across accounts.
-	// OpenRouter usage belongs to the key, which may change between calls.
-	cacheable := providerName != "codex" && providerName != openrouter.Name
+	// OpenRouter and z.ai report usage for the active key, which may change between calls.
+	cacheable := providerName != "codex" && providerName != openrouter.Name && providerName != zai.Name
 	if cacheable && !force {
 		var cached []model.ProviderResult
 		if a.cache.Get(cacheKey, &cached) {
@@ -218,10 +219,11 @@ func (a *App) fetchAllWithProvider(ctx context.Context, force bool, getProvider 
 		if name == "cliproxyapi" {
 			continue
 		}
-		if name == openrouter.Name {
+		if name == openrouter.Name || name == zai.Name {
 			err := a.fetchOneWithProvider(ctx, name, force, false, getProvider)
 			switch {
-			case errors.Is(err, openrouter.ErrNotConfigured):
+			case name == openrouter.Name && errors.Is(err, openrouter.ErrNotConfigured),
+				name == zai.Name && errors.Is(err, zai.ErrNotConfigured):
 				fmt.Fprintf(os.Stderr, "skipping %s: provider is not configured\n", name)
 			case err != nil:
 				fmt.Fprintf(os.Stderr, "error fetching %s: %v\n", name, err)

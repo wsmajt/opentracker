@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,15 +22,15 @@ import (
 )
 
 const (
-	EnvURL              = "OPENTRACKER_CLIPROXYAPI_URL"
-	EnvKey              = "OPENTRACKER_CLIPROXYAPI_KEY"
-	defaultURL          = "http://127.0.0.1:8317"
-	usageURL            = "https://chatgpt.com/backend-api/wham/usage"
-	resetCreditsURL     = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
-	claudeUsageURL      = "https://api.anthropic.com/api/oauth/usage"
-	maxResponseSize     = 4 << 20
-	resetCreditsTimeout = 5 * time.Second
-	requestUserAgent    = "codex-tui/0.149.1 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.149.1)"
+	EnvURL             = "OPENTRACKER_CLIPROXYAPI_URL"
+	EnvKey             = "OPENTRACKER_CLIPROXYAPI_KEY"
+	defaultURL         = "http://127.0.0.1:8317"
+	usageURL           = "https://chatgpt.com/backend-api/wham/usage"
+	resetCreditsURL    = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+	claudeUsageURL     = "https://api.anthropic.com/api/oauth/usage"
+	maxResponseSize    = 4 << 20
+	resetCreditsBudget = 3 * time.Second
+	requestUserAgent   = "codex-tui/0.149.1 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.149.1)"
 )
 
 func init() {
@@ -186,6 +187,7 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 	markSafeResetSelectors(credentials)
 	accounts := make([]Account, 0)
 	failures := make([]Failure, 0)
+	skipResetCredits := false
 	for i, c := range credentials {
 		accountNumber := i + 1
 		kind := credentialKind(c)
@@ -203,6 +205,9 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 		headers, target := requestDetails(kind, c)
 		payload, e := managementRequest(ctx, key, http.MethodPost, "/v8/management/requests/api-call", apiCallRequest{AuthIndex: idx, Method: http.MethodGet, URL: target, Header: headers})
 		if e != nil {
+			if e == managementHTTPError(http.StatusTooManyRequests) {
+				skipResetCredits = true
+			}
 			failures = append(failures, Failure{Account: accountNumber, Provider: kind, Err: e})
 			continue
 		}
@@ -210,6 +215,9 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 		if e = json.Unmarshal(payload, &result); e != nil || result.StatusCode < 200 || result.StatusCode >= 300 || len(result.Body) == 0 {
 			message := fmt.Sprintf("%s usage request failed", kind)
 			if result.StatusCode == http.StatusTooManyRequests {
+				if kind == "codex" {
+					skipResetCredits = true
+				}
 				message = fmt.Sprintf("%s usage request was rate limited by CLIProxyAPI (HTTP 429); retry later", strings.ToUpper(kind[:1])+kind[1:])
 			}
 			failures = append(failures, Failure{Account: accountNumber, Provider: kind, Err: fmt.Errorf("%s", message)})
@@ -238,15 +246,6 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 			email := first(envelope.AccountEmail, c.Email)
 			id := accountID(c)
 			usage := codex.MapUsageResponse(envelope.Usage, email, time.Now())
-			if details := fetchResetCredits(ctx, key, idx, id); details != nil {
-				if usage.ResetCredits == nil {
-					usage.ResetCredits = &codex.ResetCredits{}
-				}
-				if details.Available != nil {
-					usage.ResetCredits.Available = details.Available
-				}
-				usage.ResetCredits.Credits = details.Credits
-			}
 			account := Account{AccountProvider: kind, ID: id, AuthIndex: idx, Email: email, Usage: usage, ResetSelectorSafe: c.ResetSelectorSafe}
 			if c.ResetSelectorSafe && id != "" {
 				account.ResetTarget = &codex.ResetTarget{AccountID: id, AuthIndex: idx}
@@ -261,6 +260,9 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 			accounts = append(accounts, Account{AccountProvider: kind, AuthIndex: idx, Email: c.Email, Usage: usage})
 		}
 	}
+	if !skipResetCredits {
+		enrichResetCredits(ctx, key, accounts)
+	}
 	sort.SliceStable(accounts, func(i, j int) bool {
 		if accounts[i].AccountProvider != accounts[j].AccountProvider {
 			return accounts[i].AccountProvider < accounts[j].AccountProvider
@@ -273,10 +275,40 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 	return accounts, failures, nil
 }
 
-func fetchResetCredits(ctx context.Context, key, authIndex, accountID string) *codex.ResetCredits {
-	ctx, cancel := context.WithTimeout(ctx, resetCreditsTimeout)
+func enrichResetCredits(ctx context.Context, key string, accounts []Account) {
+	ctx, cancel := context.WithTimeout(ctx, resetCreditsBudget)
 	defer cancel()
 
+	for i := range accounts {
+		if ctx.Err() != nil {
+			return
+		}
+		account := &accounts[i]
+		usage, ok := account.Usage.(codex.UsageSnapshot)
+		if !ok {
+			continue
+		}
+		details, rateLimited := fetchResetCredits(ctx, key, account.AuthIndex, account.ID)
+		if rateLimited {
+			return
+		}
+		if details == nil {
+			continue
+		}
+		if usage.ResetCredits == nil {
+			usage.ResetCredits = &codex.ResetCredits{}
+		}
+		if details.Available != nil {
+			usage.ResetCredits.Available = details.Available
+		}
+		if details.Credits != nil {
+			usage.ResetCredits.Credits = details.Credits
+		}
+		account.Usage = usage
+	}
+}
+
+func fetchResetCredits(ctx context.Context, key, authIndex, accountID string) (details *codex.ResetCredits, rateLimited bool) {
 	headers := map[string]string{
 		"Authorization": "Bearer $TOKEN$",
 		"Accept":        "application/json",
@@ -295,18 +327,21 @@ func fetchResetCredits(ctx context.Context, key, authIndex, accountID string) *c
 		Header:    headers,
 	})
 	if err != nil {
-		return nil
+		return nil, err == managementHTTPError(http.StatusTooManyRequests)
 	}
 	var result apiCallResponse
-	if json.Unmarshal(payload, &result) != nil || result.StatusCode < 200 || result.StatusCode >= 300 || len(result.Body) == 0 {
-		return nil
+	if json.Unmarshal(payload, &result) != nil {
+		return nil, false
+	}
+	if result.StatusCode < 200 || result.StatusCode >= 300 || len(result.Body) == 0 {
+		return nil, result.StatusCode == http.StatusTooManyRequests
 	}
 	body := result.Body
 	var bodyString string
 	if json.Unmarshal(result.Body, &bodyString) == nil {
 		body = []byte(bodyString)
 	}
-	return codex.ParseResetCreditsDetails(body)
+	return codex.ParseResetCreditsDetails(body), false
 }
 
 func parseCredentials(data []byte) ([]credential, error) {
@@ -535,6 +570,13 @@ func requestDetails(kind string, c credential) (map[string]string, string) {
 }
 
 type managementHTTPError int
+
+// ManagementHTTPStatus returns the status of a failed management HTTP request.
+func ManagementHTTPStatus(err error) (int, bool) {
+	var status managementHTTPError
+	ok := errors.As(err, &status)
+	return int(status), ok
+}
 
 func (status managementHTTPError) Error() string {
 	if status == http.StatusTooManyRequests {
