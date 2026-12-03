@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 	"opentracker/internal/app"
 	"opentracker/internal/history"
 	"opentracker/internal/observationid"
+	"opentracker/internal/provider/antigravity"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/snapshot"
 )
@@ -45,11 +49,20 @@ var fetchCmd = &cobra.Command{
 			return nil
 		}
 		provider := args[0]
+		fetchCtx := cmd.Context()
+		if provider == antigravity.Name {
+			if recordHistory {
+				return errors.New("cannot record Antigravity history: agy usage does not identify the account")
+			}
+			var stop context.CancelFunc
+			fetchCtx, stop = signal.NotifyContext(fetchCtx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
+		}
 		if fetchFormat == "normalized" {
 			if includeSubscriptions && provider != "codex" && provider != "cliproxyapi" && provider != "all" {
 				return fmt.Errorf("use --include-subscriptions with codex, cliproxyapi, or all")
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(fetchCtx, 30*time.Second)
 			defer cancel()
 			cmd.SilenceUsage = true
 			report, err := collectFetchReport(ctx, provider, includeSource, recordHistory)
@@ -70,7 +83,10 @@ var fetchCmd = &cobra.Command{
 			return fmt.Errorf("cannot initialize app: %w", err)
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if provider != antigravity.Name {
+			fetchCtx = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(fetchCtx, 30*time.Second)
 		defer cancel()
 
 		return application.Fetch(ctx, provider, force)

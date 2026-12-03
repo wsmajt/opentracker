@@ -50,6 +50,7 @@ func TestNormalize(t *testing.T) {
 		{"kimi", `{"experimental":true,"windows":[{"id":"7d","used_percent":18},{"id":"private-marker","used_percent":1},{"id":"5h","used_percent":0,"reset_at":"2026-12-03T11:00:00Z"}]}`, `"windows":[{"key":"5h","usedPercent":0,"resetsAt":"2026-12-03T11:00:00Z"},{"key":"7d","usedPercent":18}],"experimental":true`},
 		{"cursor", `{"experimental":true,"plan":"private-marker","windows":[{"id":"monthly","usedPercent":0,"resetsAt":"2026-12-30T00:00:00Z"},{"id":"private-marker","usedPercent":3}]}`, `"windows":[{"key":"monthly","usedPercent":0,"resetsAt":"2026-12-30T00:00:00Z"}],"experimental":true`},
 		{"cursor", `{"experimental":true,"windows":[],"spendUsd":"12.4800"}`, `"amounts":[{"kind":"spend","value":"12.4800","currency":"USD"}],"experimental":true`},
+		{"antigravity", `{"experimental":true,"groups":[{"label":"Gemini Models","windows":[{"id":"weekly","usedPercent":0,"resetsAt":"2026-12-30T00:00:00Z"}]},{"label":"Claude and GPT models","windows":[{"id":"weekly","usedPercent":24}]},{"label":"private-marker","windows":[{"id":"5h","usedPercent":10}]}]}`, `"windows":[{"key":"weekly","group":"Gemini Models","usedPercent":0,"resetsAt":"2026-12-30T00:00:00Z"},{"key":"weekly","group":"Claude and GPT models","usedPercent":24}],"experimental":true`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider, func(t *testing.T) {

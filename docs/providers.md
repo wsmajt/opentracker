@@ -2,7 +2,7 @@
 
 See the [README](../README.md) for installation and the [command guide](commands.md) for combined reports, local stats, and diagnostics.
 
-[OpenCode](#opencode) · [Codex](#codex) · [CLIProxyAPI](#cliproxyapi-accounts) · [Claude Code](#claude-code) · [OpenRouter](#openrouter) · [DeepSeek](#deepseek) · [z.ai](#zai-global-experimental) · [Copilot](#github-copilot) · [Kimi Code](#kimi-code-experimental) · [Cursor](#cursor-usage-experimental-linux)
+[OpenCode](#opencode) · [Codex](#codex) · [CLIProxyAPI](#cliproxyapi-accounts) · [Claude Code](#claude-code) · [OpenRouter](#openrouter) · [DeepSeek](#deepseek) · [z.ai](#zai-global-experimental) · [Copilot](#github-copilot) · [Kimi Code](#kimi-code-experimental) · [Cursor](#cursor-usage-experimental-linux) · [Antigravity](#antigravity-experimental)
 
 ## Login and fetch examples
 
@@ -283,6 +283,24 @@ Run `cursor-agent login` in a terminal, then `opentracker fetch cursor`. There i
 The provider reports a plan usage percentage and cycle end when available, or plan spend in USD when it cannot determine a percentage. It does not infer a weekly limit, report prepaid balance, or fetch team and additional billing details. It bypasses the OpenTracker usage cache. On Linux, `fetch all` skips Cursor when there is no Cursor CLI sign-in file. Cursor's endpoint is undocumented; support is experimental and backed by fixtures, not a live-account test in this environment.
 
 `opentracker cursor status` is unchanged. It only reports whether `cursor-agent` is on `PATH`, without executing it or checking sign-in. Its “Cursor usage quota is unavailable” message is part of that diagnostic, not a result from `fetch cursor`.
+
+## Antigravity (experimental)
+
+Install [Google Antigravity CLI](https://antigravity.google/docs/install?tab=cli) version `1.5.22` or newer, put `agy` on `PATH`, and sign in through Antigravity. `opentracker login antigravity` only prints setup instructions. Check the CLI and its quota report, then run the OpenTracker fetch:
+
+```bash
+agy --version
+agy usage --output-format json
+opentracker fetch antigravity
+```
+
+OpenTracker invokes `agy usage --output-format json` using the active CLI account, with automatic updates disabled. It does not send a prompt, import credentials, or probe the IDE. Antigravity CLI may still initialize its configured plugins and MCP servers during startup; OpenTracker does not sandbox it.
+
+OpenTracker runs `agy` in a separate process group on Linux, macOS, FreeBSD, OpenBSD, NetBSD, and DragonFly BSD; it refuses this fetch on other platforms. It limits runtime and captured output and attempts to stop the group on exit or cancellation. Cleanup cannot guarantee that descendants which detach from the process group are stopped.
+
+Legacy output marks `usage.experimental` as `true` and reports measured quota in `usage.groups`. Each group has a `label` and `windows` with `id` (`5h` or `weekly`), `usedPercent`, and `resetsAt` when valid. OpenTracker keeps `Gemini Models`, `Claude and GPT models`, and `Gemini 4 Argon` separate. It omits unrecognized groups and unmeasured or disabled windows and rejects reports with no supported quota measurements. Parsing is covered by fixtures; it has not been verified against a live account in this development environment.
+
+Antigravity requires an explicit fetch in either format, bypasses the usage cache, and is omitted from `fetch all`. Normalized output retains the model groups but cannot verify the active account, so local history recording is not supported. The OpenTrackerBar panel fetches Antigravity usage only on manual request, not during background polling.
 
 ## OpenCode Go output example
 

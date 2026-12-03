@@ -20,6 +20,7 @@ import (
 	"opentracker/internal/config"
 	"opentracker/internal/model"
 	"opentracker/internal/provider"
+	"opentracker/internal/provider/antigravity"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
 	"opentracker/internal/provider/copilot"
@@ -60,11 +61,20 @@ func TestEnvOnlyProvidersBypassCacheAndDoNotPrompt(t *testing.T) {
 		name    string
 		missing error
 	}{
+		{antigravity.Name, antigravity.ErrNotConfigured},
 		{copilot.Name, copilot.ErrNotConfigured},
 		{kimi.Name, kimi.ErrNotConfigured},
 		{cursor.Name, cursor.ErrNotConfigured},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == antigravity.Name {
+				switch runtime.GOOS {
+				case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd":
+				default:
+					t.Skip("Antigravity fetch requires Unix process groups")
+				}
+				t.Setenv("PATH", t.TempDir())
+			}
 			if tc.name == cursor.Name && runtime.GOOS != "linux" {
 				t.Skip("Cursor fetch is available only on Linux")
 			}
@@ -75,11 +85,14 @@ func TestEnvOnlyProvidersBypassCacheAndDoNotPrompt(t *testing.T) {
 			a := &App{config: &config.Config{}, cache: c}
 			calls := 0
 			for _, force := range []bool{false, true} {
-				out, _, err := captureFetchOutput(t, func() error {
+				out, stderr, err := captureFetchOutput(t, func() error {
 					return a.Fetch(t.Context(), tc.name, force)
 				})
 				if out != "" || !errors.Is(err, tc.missing) {
 					t.Fatalf("force=%t: stdout=%q, error=%v", force, out, err)
+				}
+				if tc.name == antigravity.Name && !strings.Contains(stderr, "warning: Antigravity usage is experimental") {
+					t.Fatalf("missing experimental warning: %q", stderr)
 				}
 				out, _, err = captureFetchOutput(t, func() error {
 					return a.fetchOneWithProvider(t.Context(), tc.name, force, true, func(string, *config.Config) (provider.Provider, error) {
@@ -96,6 +109,19 @@ func TestEnvOnlyProvidersBypassCacheAndDoNotPrompt(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFetchAllDoesNotInvokeAntigravityEvenWhenConfigured(t *testing.T) {
+	a := &App{config: &config.Config{Providers: map[string]json.RawMessage{antigravity.Name: json.RawMessage(`{}`)}}}
+	t.Setenv(cliproxyapi.EnvKey, "")
+	_, _, _ = captureFetchOutput(t, func() error {
+		return a.fetchAllWithProvider(t.Context(), false, func(name string, _ *config.Config) (provider.Provider, error) {
+			if name == antigravity.Name {
+				t.Error("fetch all tried to invoke Antigravity")
+			}
+			return nil, errors.New("fixture has no configured providers")
+		})
+	})
 }
 
 func TestFetchAllOnlySkipsCursorWhenAuthFileIsMissing(t *testing.T) {

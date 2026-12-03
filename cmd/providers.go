@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"opentracker/internal/provider"
+	"opentracker/internal/provider/antigravity"
 	"opentracker/internal/provider/copilot"
 	"opentracker/internal/provider/cursor"
 	"opentracker/internal/provider/deepseek"
@@ -45,7 +46,7 @@ func printProviderList(action string) {
 	}
 	if action == "fetch" {
 		fmt.Println()
-		fmt.Println("Use 'all' to fetch from every configured provider.")
+		fmt.Println("Use 'all' to fetch from configured providers except Antigravity.")
 	}
 	fmt.Println()
 	fmt.Printf("Usage: opentracker %s <provider>\n", action)
@@ -69,7 +70,7 @@ func buildFetchLong(names []string) string {
 	for _, name := range names {
 		fmt.Fprintf(&b, "  %s\n", providerFetchLabel(name))
 	}
-	b.WriteString("\nUse 'all' to fetch from every configured provider.\n")
+	b.WriteString("\nUse 'all' to fetch from configured providers except Antigravity.\n")
 	return b.String()
 }
 
@@ -92,6 +93,8 @@ func groupOpencode(names []string) []string {
 
 func providerLoginDescription(name string) string {
 	switch name {
+	case antigravity.Name:
+		return "Sign in through the Antigravity CLI."
 	case "codex":
 		return "Run 'codex login'"
 	case "claude":
@@ -116,6 +119,9 @@ func providerLoginDescription(name string) string {
 }
 
 func providerFetchLabel(name string) string {
+	if name == antigravity.Name {
+		return name + " (experimental; requires a signed-in agy 1.5.22 or later; excluded from 'all')"
+	}
 	if name == cursor.Name {
 		return name + " (experimental; uses the local cursor-agent sign-in on Linux)"
 	}

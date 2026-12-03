@@ -10,9 +10,26 @@ import (
 
 	"opentracker/internal/config"
 	"opentracker/internal/provider"
+	"opentracker/internal/provider/antigravity"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/snapshot"
 )
+
+func TestSnapshotClassifiesAntigravitySetupErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code snapshot.Code
+	}{
+		{antigravity.ErrNotConfigured, snapshot.CodeNotConfigured},
+		{antigravity.ErrUnsupported, snapshot.CodeUnsupported},
+		{antigravity.ErrUnsupportedPlatform, snapshot.CodeUnsupported},
+		{antigravity.ErrUnresolvable, snapshot.CodeUnavailable},
+	} {
+		if got := snapshotErrorCode(fmt.Errorf("fetch failed: %w", tc.err), snapshot.CodeInvalidResponse); got != tc.code {
+			t.Errorf("classification of %v = %q, want %q", tc.err, got, tc.code)
+		}
+	}
+}
 
 type snapshotTestProvider struct {
 	usage         any

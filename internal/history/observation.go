@@ -48,7 +48,7 @@ func fromSnapshot(o snapshot.Observation, now time.Time) (Observation, bool) {
 	}
 	row := Observation{Provider: o.Provider, SourceID: *o.SourceID, ObservedAt: o.ObservedAt}
 	for _, w := range o.Windows {
-		addWindow(&row, Window(w))
+		addWindow(&row, Window{Key: w.Key, UsedPercent: w.UsedPercent, WindowSeconds: w.WindowSeconds, ResetsAt: w.ResetsAt})
 	}
 	for _, a := range o.Amounts {
 		addAmount(&row, Amount(a))

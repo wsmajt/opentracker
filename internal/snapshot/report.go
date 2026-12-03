@@ -60,6 +60,7 @@ type Observation struct {
 
 type Window struct {
 	Key           string     `json:"key"`
+	Group         string     `json:"group,omitempty"`
 	UsedPercent   float64    `json:"usedPercent"`
 	WindowSeconds *int64     `json:"windowSeconds,omitempty"`
 	ResetsAt      *time.Time `json:"resetsAt,omitempty"`

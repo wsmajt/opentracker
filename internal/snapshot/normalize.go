@@ -41,7 +41,7 @@ func NormalizeOpenCodeMeasured(usage opencode.GoUsage, observedAt time.Time) (Ob
 // Normalize projects a provider's public usage DTO. observedAt must be the fresh fetch time.
 func Normalize(providerName string, usage any, observedAt time.Time) (Observation, error) {
 	switch providerName {
-	case "opencode-zen", "codex", "claude", "zai", "openrouter", "deepseek", "copilot", "kimi", "cursor":
+	case "opencode-zen", "codex", "claude", "zai", "openrouter", "deepseek", "copilot", "kimi", "cursor", "antigravity":
 	default:
 		// OpenCode Go's public DTO does not distinguish absent meters from zero usage.
 		return Observation{}, CodeUnsupported
@@ -84,6 +84,33 @@ func Normalize(providerName string, usage any, observedAt time.Time) (Observatio
 		return o, nil
 	case "kimi":
 		o.addKimi(data)
+	case "antigravity":
+		if !get[bool](data["experimental"]) {
+			return Observation{}, CodeInvalidResponse
+		}
+		experimental := true
+		o.Experimental = &experimental
+		seen := map[[2]string]bool{}
+		for _, group := range get[[]object](data["groups"]) {
+			label := get[string](group["label"])
+			switch label {
+			case "Gemini Models", "Claude and GPT models", "Gemini 4 Argon":
+			default:
+				continue
+			}
+			for _, row := range get[[]object](group["windows"]) {
+				key := get[string](row["id"])
+				identity := [2]string{label, key}
+				if (key != "5h" && key != "weekly") || seen[identity] {
+					continue
+				}
+				if w, ok := usageWindow(key, row["usedPercent"], row["resetsAt"]); ok && w.UsedPercent >= 0 && w.UsedPercent <= 100 {
+					w.Group = label
+					o.Windows = append(o.Windows, w)
+					seen[identity] = true
+				}
+			}
+		}
 	case "cursor":
 		if !get[bool](data["experimental"]) {
 			return Observation{}, CodeInvalidResponse

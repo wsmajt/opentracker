@@ -13,6 +13,7 @@ import (
 
 	"opentracker/internal/config"
 	"opentracker/internal/provider"
+	"opentracker/internal/provider/antigravity"
 	"opentracker/internal/provider/claude"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
@@ -79,6 +80,9 @@ func (c snapshotCollector) collect(ctx context.Context, name string, registered 
 	proxyFetch := c.proxyFetch[name]
 	withProxy := c.proxyConfigured && proxyFetch != nil
 	for _, direct := range names {
+		if name == "all" && direct == antigravity.Name {
+			continue
+		}
 		if direct == "cliproxyapi" {
 			if name != "all" && !withProxy {
 				addSnapshotError(&report, direct, snapshot.CodeNotConfigured)
@@ -308,7 +312,13 @@ func snapshotErrorCode(err error, fallback snapshot.Code) snapshot.Code {
 			return code
 		}
 	}
-	if errors.Is(err, copilot.ErrNotConfigured) || errors.Is(err, cursor.ErrNotConfigured) || errors.Is(err, deepseek.ErrNotConfigured) ||
+	if errors.Is(err, antigravity.ErrUnsupported) || errors.Is(err, antigravity.ErrUnsupportedPlatform) {
+		return snapshot.CodeUnsupported
+	}
+	if errors.Is(err, antigravity.ErrUnresolvable) {
+		return snapshot.CodeUnavailable
+	}
+	if errors.Is(err, antigravity.ErrNotConfigured) || errors.Is(err, copilot.ErrNotConfigured) || errors.Is(err, cursor.ErrNotConfigured) || errors.Is(err, deepseek.ErrNotConfigured) ||
 		errors.Is(err, kimi.ErrNotConfigured) || errors.Is(err, openrouter.ErrNotConfigured) || errors.Is(err, zai.ErrNotConfigured) {
 		return snapshot.CodeNotConfigured
 	}

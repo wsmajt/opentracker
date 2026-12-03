@@ -18,6 +18,7 @@ import (
 	"opentracker/internal/model"
 	"opentracker/internal/output"
 	"opentracker/internal/provider"
+	"opentracker/internal/provider/antigravity"
 	"opentracker/internal/provider/claude"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
@@ -104,7 +105,7 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 
 	// Ensure provider is configured before reading cache so auth-sensitive providers
 	// do not return data for a stale or different account.
-	if providerName != "claude" && providerName != cursor.Name && !usesAPIKey(providerName) && !a.isConfigured(providerName) {
+	if providerName != "claude" && providerName != cursor.Name && providerName != antigravity.Name && !usesAPIKey(providerName) && !a.isConfigured(providerName) {
 		if !prompt {
 			return fmt.Errorf("provider is not configured")
 		}
@@ -132,7 +133,7 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 	// Codex usage can reset outside OpenTracker, so cached results may be stale.
 	// Its legacy cache key is also shared across accounts.
 	// An API key can change between calls, so never reuse results across keys.
-	cacheable := providerName != "codex" && providerName != cursor.Name && !usesAPIKey(providerName)
+	cacheable := providerName != "codex" && providerName != cursor.Name && providerName != antigravity.Name && !usesAPIKey(providerName)
 	if cacheable && !force {
 		var cached []model.ProviderResult
 		if a.cache.Get(cacheKey, &cached) {
@@ -148,6 +149,9 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 		}
 	}
 
+	if providerName == antigravity.Name {
+		fmt.Fprintln(os.Stderr, "warning: Antigravity usage is experimental and uses the signed-in agy CLI")
+	}
 	html, err := p.Fetch(ctx)
 	if err != nil {
 		return fmt.Errorf("fetch failed for %s: %w", providerName, err)
@@ -224,7 +228,7 @@ func (a *App) fetchAllWithProvider(ctx context.Context, force bool, getProvider 
 	localCodexID := ""
 	var localCodexUsage interface{}
 	for _, name := range names {
-		if name == "cliproxyapi" {
+		if name == "cliproxyapi" || name == antigravity.Name {
 			continue
 		}
 		if usesAPIKey(name) || name == cursor.Name {

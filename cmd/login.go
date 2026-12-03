@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"opentracker/internal/browsercookies"
 	"opentracker/internal/cache"
 	"opentracker/internal/config"
+	"opentracker/internal/provider/antigravity"
 	"opentracker/internal/provider/claude"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/deepseek"
@@ -44,6 +46,11 @@ var loginCmd = &cobra.Command{
 
 		var url string
 		switch provider {
+		case antigravity.Name:
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Sign in through Antigravity CLI 1.5.22 or later, then run 'opentracker fetch antigravity'."); err != nil {
+				return errors.New("cannot write Antigravity sign-in instructions")
+			}
+			return nil
 		case "codex":
 			return loginCodex()
 		case "cliproxyapi":

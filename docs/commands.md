@@ -11,11 +11,14 @@ opentracker fetch opencode-go --force        # Bypass the usage cache
 opentracker fetch claude --force
 opentracker fetch codex --force
 opentracker fetch cliproxyapi --force
+opentracker fetch antigravity                # Explicit, uncached quota read via agy
 opentracker fetch all --format normalized    # Print one cross-provider report
 opentracker version
 ```
 
 In the default (`legacy`) format, `fetch all` prints separate JSON arrays for provider groups, not a single combined document. OpenCode and local Claude results can use a 90-second cache, including in `fetch all`. `--force` skips that cache. Codex, CLIProxyAPI, OpenRouter, DeepSeek, z.ai, Copilot, Kimi Code, and Cursor bypass the usage cache. Claude's credential-specific rate-limit cooldown still applies to forced fetches.
+
+[Antigravity](providers.md#antigravity-experimental) requires a signed-in `agy` CLI (1.5.22 or later). It bypasses the usage cache and is excluded from `fetch all` in both formats.
 
 ## Normalized usage report and local history
 
@@ -23,12 +26,13 @@ In the default (`legacy`) format, `fetch all` prints separate JSON arrays for pr
 opentracker fetch all --format normalized
 opentracker fetch all --format normalized --include-source
 opentracker fetch all --format normalized --record-history
+opentracker fetch antigravity --format normalized
 opentracker history
 ```
 
 `--format normalized` requires a provider ID or `all`. It always fetches fresh usage; the usage cache and `--force` do not apply. When CLIProxyAPI is configured and included in the requested fetch, its accounts use `transport: "cliproxyapi"`; other results use `transport: "direct"`.
 
-The document has `schemaVersion` (currently `1`), `observations`, and `errors`. Each observation reports `provider`, `transport`, `sourceId`, and `observedAt`. Depending on the provider it may also include `windows` (`key`, `usedPercent`, `windowSeconds`, `resetsAt`), `amounts` (`kind`, `value`, `currency`, `period`), `creditUsage`, or `billing`. Kimi Code and Cursor are marked `experimental: true`.
+The document has `schemaVersion` (currently `1`), `observations`, and `errors`. Each observation reports `provider`, `transport`, `sourceId`, and `observedAt`. Depending on the provider it may also include `windows` (`key`, `usedPercent`, `windowSeconds`, `resetsAt`), `amounts` (`kind`, `value`, `currency`, `period`), `creditUsage`, or `billing`. Kimi Code, Cursor, and Antigravity are marked `experimental: true`. Antigravity windows also have a `group` label; use `(group, key)` to distinguish windows that share the same key.
 
 ```json
 {
@@ -56,6 +60,8 @@ Failures use these codes in `errors`: `unavailable`, `not_configured`, `keyring`
 `--record-history` derives source IDs and saves supported observations. Recording is opt-in. The private file under `$XDG_STATE_HOME/opentracker/history` (default `~/.local/state/opentracker/history`) keeps the latest observation per provider, source, and UTC day for 14 days, capped at 2,048 records. Each record contains the provider, opaque source ID, observation time, and supported windows or amounts, never credentials, emails, or account labels. Proxy and Cursor observations lack verified local source IDs and are not recorded. Copilot credit-only reports are not part of the current history format. If the identity or history store fails, the command still prints the report and exits nonzero.
 
 `opentracker history` reads the saved observations without fetching usage. Both `--include-source` and `--record-history` require normalized format.
+
+Antigravity reports `sourceId: null` even with `--include-source`; the `agy` quota report does not verify the account. An explicit Antigravity fetch rejects `--record-history`, and recording with `fetch all` does not fetch Antigravity.
 
 ## Subscription dates
 

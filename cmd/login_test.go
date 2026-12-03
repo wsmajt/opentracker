@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,19 @@ import (
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/opencode"
 )
+
+func TestLoginAntigravityPrintsInstructionsWithoutLaunchingAGY(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var out bytes.Buffer
+	cmd := *loginCmd
+	cmd.SetOut(&out)
+	if err := cmd.RunE(&cmd, []string{"antigravity"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Sign in through Antigravity CLI 1.5.22 or later") {
+		t.Fatalf("login output = %q", out.String())
+	}
+}
 
 type testCredentialStore struct {
 	values    map[string]string

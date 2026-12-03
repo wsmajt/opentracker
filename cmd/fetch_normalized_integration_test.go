@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/zalando/go-keyring"
@@ -11,6 +12,17 @@ import (
 	"opentracker/internal/provider/deepseek"
 	"opentracker/internal/snapshot"
 )
+
+func TestNormalizedAntigravityRejectsHistoryBeforeFetching(t *testing.T) {
+	oldFormat, oldRecord := fetchFormat, recordHistory
+	t.Cleanup(func() { fetchFormat, recordHistory = oldFormat, oldRecord })
+	fetchFormat, recordHistory = "normalized", true
+	t.Setenv("PATH", t.TempDir())
+	err := fetchCmd.RunE(fetchCmd, []string{"antigravity"})
+	if err == nil || !strings.Contains(err.Error(), "agy usage does not identify the account") {
+		t.Fatalf("expected history rejection, got %v", err)
+	}
+}
 
 func TestNormalizedFetchDoesNotRecordUnconfiguredObservations(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
