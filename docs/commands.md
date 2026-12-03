@@ -15,7 +15,7 @@ opentracker fetch all --format normalized    # Print one cross-provider report
 opentracker version
 ```
 
-In the default (`legacy`) format, `fetch all` prints separate JSON arrays for provider groups, not a single combined document. OpenCode and local Claude single-provider results are cached for 90 seconds. Codex, CLIProxyAPI, OpenRouter, DeepSeek, z.ai, Copilot, Kimi Code, Cursor, and combined fetches bypass the usage cache, so `--force` has no cache to skip for those results. Claude's credential-specific rate-limit cooldown still applies to forced fetches.
+In the default (`legacy`) format, `fetch all` prints separate JSON arrays for provider groups, not a single combined document. OpenCode and local Claude results can use a 90-second cache, including in `fetch all`. `--force` skips that cache. Codex, CLIProxyAPI, OpenRouter, DeepSeek, z.ai, Copilot, Kimi Code, and Cursor bypass the usage cache. Claude's credential-specific rate-limit cooldown still applies to forced fetches.
 
 ## Normalized usage report and local history
 

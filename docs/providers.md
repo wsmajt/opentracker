@@ -2,6 +2,8 @@
 
 See the [README](../README.md) for installation and the [command guide](commands.md) for combined reports, local stats, and diagnostics.
 
+[OpenCode](#opencode) · [Codex](#codex) · [CLIProxyAPI](#cliproxyapi-accounts) · [Claude Code](#claude-code) · [OpenRouter](#openrouter) · [DeepSeek](#deepseek) · [z.ai](#zai-global-experimental) · [Copilot](#github-copilot) · [Kimi Code](#kimi-code-experimental) · [Cursor](#cursor-usage-experimental-linux)
+
 ## Login and fetch examples
 
 ```bash
@@ -47,7 +49,6 @@ opentracker fetch zai
 opentracker fetch copilot
 opentracker fetch kimi
 opentracker fetch cursor
-
 ```
 
 ## OpenCode
@@ -60,7 +61,7 @@ opentracker login opencode
 opentracker login opencode --verbose
 ```
 
-**OpenCode** will open `https://opencode.ai/console/login` in your browser. Sign in to the correct account and press **Enter** to import cookies. Import requires an authenticated console session cookie. OpenTracker verifies the session against `/console/api/orgs` and requires a validated workspace selection before changing credentials or configuration. If verification, workspace listing, or selection fails, login reports an error and the existing account remains selected; there is no manual workspace-ID override.
+`opentracker login opencode` opens `https://opencode.ai/console/login` in your browser. Sign in to the correct account and press **Enter** to import cookies. OpenTracker scans supported browsers such as Chrome, Firefox, and Zen Browser for an authenticated console session. It verifies the session against `/console/api/orgs` and requires a validated workspace selection before changing credentials or configuration. If verification, workspace listing, or selection fails, login reports an error and the existing account remains selected; there is no manual workspace-ID override.
 
 OpenCode session cookies are stored in the operating system keyring; OpenTracker does not write a plaintext cookie file and does not fall back to one. Login saves a new keyring record, verifies it, and then switches the active workspace/credential selector in the config. A previous keyring entry and any legacy plaintext cookie file are removed only after the new selector and credential have been confirmed. If migration cannot complete, the existing account remains selected and old data is retained. A legacy plaintext cookie file may be removed after a successful login migration; it is never read as a fallback.
 
@@ -70,7 +71,7 @@ Go and Zen share the same workspace and login. A successful OpenCode login clear
 
 ## Codex
 
-**Codex** will run the `codex login` command. After authentication completes, you can fetch usage with `opentracker fetch codex`.
+`opentracker login codex` runs `codex login`. After authentication completes, fetch usage with `opentracker fetch codex`. OpenTracker reads `~/.codex/auth.json` by default, or `auth.json` under `$CODEX_HOME`. You can override the file with `OPENTRACKER_CODEX_ACCESS_TOKEN` and optionally `OPENTRACKER_CODEX_ACCOUNT_ID`.
 
 ## CLIProxyAPI accounts
 
@@ -84,20 +85,22 @@ For automation, set `OPENTRACKER_CLIPROXYAPI_KEY`. This environment variable tak
 
 `opentracker fetch claude` keeps the local Claude result when configured and appends proxy Claude accounts. Proxy results use provider `cliproxyapi` and include `accountProvider` to identify the upstream service. CLIProxyAPI does not provide a reliable Claude account ID, so Claude results remain separate even when emails match. Local Claude OAuth results do not include an email; a proxy Claude result may include one if CLIProxyAPI returns it.
 
-Successful accounts go to stdout as JSON. Per-account failures go to stderr with a safe account-list ordinal, and the command exits with an error status if any account fails. A CLIProxyAPI 429 response asks you to retry later. OpenTracker does not refresh proxy tokens. `fetch all` fetches proxy accounts once and does not repeat them through the Codex or Claude fetch. It prints separate JSON arrays for provider groups, not one combined JSON document. Codex, proxy and combined results bypass cache; Claude's local rate-limit cooldown still applies.
+Successful accounts go to stdout as JSON. Per-account failures go to stderr with a safe account-list ordinal, and the command exits with an error status if any account fails. A CLIProxyAPI 429 response asks you to retry later. OpenTracker does not refresh proxy tokens. Legacy `fetch all` fetches proxy accounts once, without repeating them through Codex or Claude. Codex and proxy results bypass the usage cache; Claude's local rate-limit cooldown still applies. See the [command guide](commands.md) for output formats and subscription dates.
 
 ## Codex manual reset credits
 
 Codex usage may include `resetCredits.available` and `resetCredits.applicable` when the service supplies them. Missing fields mean the count is unknown, not zero. Both local Codex and CLIProxyAPI fetches make a bounded, best-effort read of reset-credit details. A details count takes precedence when present, including a reported zero; a failed details request does not block usage output or replace an unknown count with zero. In multi-seat proxy fetches, the per-seat usage pass completes first. Reset-credit details are read afterwards in one optional pass that shares a three-second budget across all seats; the pass is skipped while CLIProxyAPI is rate limiting, so quota results are not slowed further by reset-credit lookups. The `credits` list contains available Codex rate-limit credits returned by the endpoint, but may be capped and incomplete when `available` is larger than the list. `expiresAt` is an RFC3339 timestamp, `null` when the service says a credit does not expire, and omitted when expiry is unknown. For example:
 
 ```json
-"resetCredits": {
-  "available": 2,
-  "applicable": 1,
-  "credits": [
-    {"expiresAt": "2026-11-01T12:00:00Z"},
-    {"expiresAt": null}
-  ]
+{
+  "resetCredits": {
+    "available": 2,
+    "applicable": 1,
+    "credits": [
+      {"expiresAt": "2026-11-01T12:00:00Z"},
+      {"expiresAt": null}
+    ]
+  }
 }
 ```
 
