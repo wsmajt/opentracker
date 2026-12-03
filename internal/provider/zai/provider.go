@@ -74,9 +74,9 @@ func (p *quotaProvider) Fetch(ctx context.Context) (string, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return "", errors.New("z.ai rejected the API key")
+		return "", provider.WithFailure(provider.FailureAuth, errors.New("z.ai rejected the API key"))
 	case http.StatusTooManyRequests:
-		return "", errors.New("z.ai rate limit reached (HTTP 429); retry later")
+		return "", provider.WithFailure(provider.FailureRateLimit, errors.New("z.ai rate limit reached (HTTP 429); retry later"))
 	default:
 		return "", fmt.Errorf("z.ai quota endpoint returned HTTP %d", resp.StatusCode)
 	}
@@ -93,12 +93,12 @@ func (p *quotaProvider) Fetch(ctx context.Context) (string, error) {
 func quotaRequestError(ctx context.Context, err error, fallback string) error {
 	var networkError net.Error
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkError) && networkError.Timeout()) {
-		return errors.New("z.ai quota request timed out; check your connection and retry")
+		return provider.WithFailure(provider.FailureNetwork, errors.New("z.ai quota request timed out; check your connection and retry"))
 	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return context.Canceled
 	}
-	return errors.New(fallback)
+	return provider.WithFailure(provider.FailureNetwork, errors.New(fallback))
 }
 
 func (*quotaProvider) Parse(body string) (interface{}, error) {

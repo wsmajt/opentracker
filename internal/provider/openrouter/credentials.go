@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zalando/go-keyring"
+	"opentracker/internal/provider"
 )
 
 const EnvKey = "OPENTRACKER_OPENROUTER_API_KEY"
@@ -34,7 +35,7 @@ func resolveKey(store CredentialStore) (string, error) {
 	}
 	key, err := store.Get(credentialID)
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
-		return "", errors.New("cannot read the OpenRouter API key; unlock or configure the system keyring, or set " + EnvKey)
+		return "", provider.WithFailure(provider.FailureKeyring, errors.New("cannot read the OpenRouter API key; unlock or configure the system keyring, or set "+EnvKey))
 	}
 	if key := strings.TrimSpace(key); err == nil && key != "" {
 		return key, nil

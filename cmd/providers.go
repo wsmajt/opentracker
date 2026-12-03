@@ -6,6 +6,9 @@ import (
 	"strings"
 
 	"opentracker/internal/provider"
+	"opentracker/internal/provider/copilot"
+	"opentracker/internal/provider/deepseek"
+	"opentracker/internal/provider/kimi"
 	"opentracker/internal/provider/zai"
 )
 
@@ -96,6 +99,12 @@ func providerLoginDescription(name string) string {
 		return "Open opencode.ai and import browser cookies"
 	case "openrouter":
 		return "Save an OpenRouter API key in the system keyring"
+	case copilot.Name:
+		return "No login command. Set " + copilot.TokenEnv + " to a GitHub personal access token."
+	case deepseek.Name:
+		return "Save a DeepSeek API key in the system keyring"
+	case kimi.Name:
+		return "No login command. Set " + kimi.EnvAccessToken + " for Kimi Code (experimental)."
 	case zai.Name:
 		return "Save a personal z.ai Global API key in the system keyring (experimental)"
 	default:
@@ -104,6 +113,15 @@ func providerLoginDescription(name string) string {
 }
 
 func providerFetchLabel(name string) string {
+	if name == copilot.Name {
+		return name + " (GitHub Copilot personal billing AI credit usage; set " + copilot.TokenEnv + ")"
+	}
+	if name == deepseek.Name {
+		return name + " (API balance)"
+	}
+	if name == kimi.Name {
+		return name + " (Kimi Code usage, experimental; set " + kimi.EnvAccessToken + ")"
+	}
 	if name == zai.Name {
 		return name + " (experimental; personal z.ai Global plans only)"
 	}

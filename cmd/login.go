@@ -23,6 +23,7 @@ import (
 	"opentracker/internal/config"
 	"opentracker/internal/provider/claude"
 	"opentracker/internal/provider/cliproxyapi"
+	"opentracker/internal/provider/deepseek"
 	"opentracker/internal/provider/opencode"
 	"opentracker/internal/provider/openrouter"
 	"opentracker/internal/provider/zai"
@@ -51,6 +52,8 @@ var loginCmd = &cobra.Command{
 			return loginClaude()
 		case openrouter.Name:
 			return loginOpenRouter(cmd.Context(), cmd.ErrOrStderr())
+		case deepseek.Name:
+			return loginDeepSeek(cmd.Context(), cmd.ErrOrStderr())
 		case zai.Name:
 			return loginZAI(cmd.Context(), cmd.ErrOrStderr())
 		case "opencode":
@@ -117,6 +120,27 @@ func loginOpenRouter(ctx context.Context, prompt io.Writer) error {
 		return err
 	}
 	_, _ = fmt.Fprintln(prompt, "OpenRouter API key saved in the system keyring.")
+	return nil
+}
+
+func loginDeepSeek(ctx context.Context, prompt io.Writer) error {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return fmt.Errorf("DeepSeek login requires an interactive terminal; set %s for automation", deepseek.EnvKey)
+	}
+	if _, err := fmt.Fprint(prompt, "DeepSeek API key: "); err != nil {
+		return fmt.Errorf("cannot show DeepSeek key prompt")
+	}
+	key, err := term.ReadPassword(fd)
+	defer clear(key)
+	_, _ = fmt.Fprintln(prompt)
+	if err != nil {
+		return fmt.Errorf("cannot read DeepSeek API key from the terminal")
+	}
+	if err := deepseek.SaveKey(ctx, string(key), deepseek.NewCredentialStore()); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(prompt, "DeepSeek API key saved in the system keyring.")
 	return nil
 }
 

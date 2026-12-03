@@ -16,17 +16,17 @@ import (
 func TestSubscriptionsGroupSeatsAndKeepPartialResults(t *testing.T) {
 	responses := map[string]string{
 		"team-1":    `{"status_code":403,"body":"private failure"}`,
-		"team-2":    `{"status_code":200,"body":{"id":"subscription-id","active_until":"2030-07-14T12:15:00+02:00","plan_type":"team","billing_period":"monthly","will_renew":false}}`,
+		"team-2":    `{"status_code":200,"body":{"id":"team","active_until":"2030-07-14T10:15:00.123Z","next_invoice_at":"2030-07-15T10:15:00Z","plan_type":"team","billing_period":"monthly","will_renew":false}}`,
 		"plus":      `{"status_code":200,"body":"{\"active_until\":\"invalid date\"}"}`,
-		"missing":   `{"status_code":200,"body":{"active_until":"2030-11-15","account_id":"other-account"}}`,
-		"uncertain": `{"status_code":200,"body":"{\"active_until\":\"2030-03-16\",\"will_renew\":\"true\"}"}`,
+		"missing":   `{"status_code":200,"body":{"active_until":"2030-11-15","account_id":"missing","chatgptAccountId":"other-account"}}`,
+		"uncertain": `{"status_code":200,"body":"{\"active_until\":\"2030-03-16\",\"chatgpt_account_id\":\"uncertain\",\"will_renew\":\"true\"}"}`,
 	}
 	accounts := map[string]string{"team-1": "team", "team-2": "team", "plus": "plus", "missing": "missing", "uncertain": "uncertain"}
 	files := `{"files":[
 		{"provider":"codex","auth_index":"team-2","chatgpt_account_id":"team","id_token":{"chatgpt_account_id":"team","chatgpt_subscription_active_until":"2030-01-01"}},
 		{"provider":"codex","auth_index":"team-1","chatgpt_account_id":"team"},
 		{"provider":"codex","auth_index":"team-3","chatgpt_account_id":"team"},
-		{"provider":"codex","auth_index":"plus","id_token":{"chatgpt_account_id":"plus","plan_type":"plus","chatgpt_subscription_active_until":"2030-03-15","will_renew":true,"billing_period":"monthly"}},
+		{"provider":"codex","auth_index":"plus","id_token":{"chatgpt_account_id":"plus","plan_type":"plus","chatgpt_subscription_active_until":"2030-03-15T00:00:00Z","will_renew":true,"billing_period":"monthly"}},
 		{"provider":"codex","auth_index":"missing","chatgpt_account_id":"missing"},
 		{"provider":"codex","auth_index":"uncertain","chatgpt_account_id":"uncertain"},
 		{"provider":"codex","auth_index":"bad","chatgpt_account_id":"bad","id_token":{"chatgpt_account_id":"different","chatgpt_subscription_active_until":"2030-03-15"}},
@@ -66,11 +66,21 @@ func TestSubscriptionsGroupSeatsAndKeepPartialResults(t *testing.T) {
 	wantFalse := false
 	want := []Subscription{
 		{AccountID: "plus", Plan: "plus", ActiveUntil: "2030-03-15T00:00:00Z", Source: "token"},
-		{AccountID: "team", Plan: "team", ActiveUntil: "2030-07-14T10:15:00Z", Source: "live", WillRenew: &wantFalse, BillingPeriod: "monthly"},
-		{AccountID: "uncertain", ActiveUntil: "2030-03-16T00:00:00Z", Source: "live"},
+		{AccountID: "team", Plan: "team", ActiveUntil: "2030-07-14T10:15:00.123Z", ExactDate: true, Source: "live", WillRenew: &wantFalse, BillingPeriod: "monthly"},
+		{AccountID: "uncertain", ActiveUntil: "2030-03-16T00:00:00Z", AccountVerified: true, Source: "live"},
 	}
 	if !reflect.DeepEqual(rows, want) || !reflect.DeepEqual(calls, []string{"missing", "plus", "team-1", "team-2", "uncertain"}) {
 		t.Fatalf("rows=%+v calls=%v", rows, calls)
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), `"exactDate":true`) != 1 || strings.Contains(string(data), `"exactDate":false`) || strings.Contains(strings.ToLower(string(data)), "invoice") {
+		t.Fatalf("unexpected subscription JSON: %s", data)
+	}
+	if strings.Count(string(data), `"accountVerified":true`) != 1 || strings.Contains(string(data), `"accountVerified":false`) {
+		t.Fatalf("unexpected account verification in subscription JSON: %s", data)
 	}
 }
 

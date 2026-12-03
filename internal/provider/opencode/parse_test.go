@@ -336,6 +336,39 @@ func TestParseGoStatusJSON_NumericMicroCents(t *testing.T) {
 	}
 }
 
+func TestParseObservationKeepsOnlyValidGoMeters(t *testing.T) {
+	p := &OpenCodeProvider{plan: "go"}
+	raw := `{"access":{"endsAt":"2030-01-02T03:04:05.123Z","meters":{
+		"fiveHour":{"limitMicroCents":"0","usedMicroCents":"0"},
+		"week":{"limitMicroCents":100,"usedMicroCents":"invalid"},
+		"month":{"limitMicroCents":100,"usedMicroCents":0}
+	}}}`
+	result, err := p.ParseObservation(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := result.(GoUsage)
+	if usage.Rolling != nil || usage.Weekly != nil || usage.Monthly == nil || *usage.Monthly != (UsageWindow{}) {
+		t.Fatalf("unexpected usage: %+v", usage)
+	}
+	if _, err := p.ParseObservation(`{"access":{"meters":{}}}`); err == nil {
+		t.Fatal("expected an error when no meter is present")
+	}
+}
+
+func TestParseObservationUsesExplicitMonthlyReset(t *testing.T) {
+	p := &OpenCodeProvider{plan: "go"}
+	result, err := p.ParseObservation(`{"access":{"endsAt":"2030-01-02T03:04:05Z","meters":{
+		"month":{"limitMicroCents":100,"usedMicroCents":0,"resetsAt":"2030-01-01T01:02:03.123Z"}
+	}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if monthly := result.(GoUsage).Monthly; monthly == nil || monthly.ResetsAt != "2030-01-01T01:02:03.123Z" {
+		t.Fatalf("unexpected monthly meter: %+v", monthly)
+	}
+}
+
 func TestUsedPercentOf_RoundHalfUp(t *testing.T) {
 	for _, tc := range []struct {
 		used, limit string

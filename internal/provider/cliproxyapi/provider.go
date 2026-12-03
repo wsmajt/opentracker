@@ -77,6 +77,7 @@ type Account struct {
 	ResetTarget       *codex.ResetTarget `json:"resetTarget,omitempty"`
 	Usage             interface{}        `json:"usage"`
 	ResetSelectorSafe bool               `json:"-"`
+	ObservedAt        time.Time          `json:"-"`
 }
 
 type accountTransport struct {
@@ -87,6 +88,7 @@ type accountTransport struct {
 	ResetTarget       *codex.ResetTarget `json:"resetTarget,omitempty"`
 	Usage             interface{}        `json:"usage"`
 	ResetSelectorSafe bool               `json:"resetSelectorSafe,omitempty"`
+	ObservedAt        time.Time          `json:"-"`
 }
 
 type Failure struct {
@@ -224,6 +226,7 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 			continue
 		}
 		bodyData := result.Body
+		observedAt := time.Now()
 		var bodyString string
 		if json.Unmarshal(result.Body, &bodyString) == nil {
 			bodyData = []byte(bodyString)
@@ -245,8 +248,8 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 			}
 			email := first(envelope.AccountEmail, c.Email)
 			id := accountID(c)
-			usage := codex.MapUsageResponse(envelope.Usage, email, time.Now())
-			account := Account{AccountProvider: kind, ID: id, AuthIndex: idx, Email: email, Usage: usage, ResetSelectorSafe: c.ResetSelectorSafe}
+			usage := codex.MapUsageResponse(envelope.Usage, email, observedAt)
+			account := Account{AccountProvider: kind, ID: id, AuthIndex: idx, Email: email, Usage: usage, ResetSelectorSafe: c.ResetSelectorSafe, ObservedAt: observedAt}
 			if c.ResetSelectorSafe && id != "" {
 				account.ResetTarget = &codex.ResetTarget{AccountID: id, AuthIndex: idx}
 			}
@@ -257,7 +260,7 @@ func fetchWithKey(ctx context.Context, key, only string) ([]Account, []Failure, 
 				failures = append(failures, Failure{Account: accountNumber, Provider: kind, Err: fmt.Errorf("claude usage response has no quota windows")})
 				continue
 			}
-			accounts = append(accounts, Account{AccountProvider: kind, AuthIndex: idx, Email: c.Email, Usage: usage})
+			accounts = append(accounts, Account{AccountProvider: kind, AuthIndex: idx, Email: c.Email, Usage: usage, ObservedAt: observedAt})
 		}
 	}
 	if !skipResetCredits {

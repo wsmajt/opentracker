@@ -21,6 +21,9 @@ import (
 	"opentracker/internal/provider/claude"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
+	"opentracker/internal/provider/copilot"
+	"opentracker/internal/provider/deepseek"
+	"opentracker/internal/provider/kimi"
 	"opentracker/internal/provider/opencode"
 	"opentracker/internal/provider/openrouter"
 	"opentracker/internal/provider/zai"
@@ -100,7 +103,7 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 
 	// Ensure provider is configured before reading cache so auth-sensitive providers
 	// do not return data for a stale or different account.
-	if providerName != "claude" && providerName != openrouter.Name && providerName != zai.Name && !a.isConfigured(providerName) {
+	if providerName != "claude" && !usesAPIKey(providerName) && !a.isConfigured(providerName) {
 		if !prompt {
 			return fmt.Errorf("provider is not configured")
 		}
@@ -127,8 +130,8 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 
 	// Codex usage can reset outside OpenTracker, so cached results may be stale.
 	// Its legacy cache key is also shared across accounts.
-	// OpenRouter and z.ai report usage for the active key, which may change between calls.
-	cacheable := providerName != "codex" && providerName != openrouter.Name && providerName != zai.Name
+	// An API key can change between calls, so never reuse results across keys.
+	cacheable := providerName != "codex" && !usesAPIKey(providerName)
 	if cacheable && !force {
 		var cached []model.ProviderResult
 		if a.cache.Get(cacheKey, &cached) {
@@ -200,6 +203,10 @@ func ClaudeCacheKey(identity string) string {
 	return fmt.Sprintf("claude-%x", sha256.Sum256([]byte(identity)))
 }
 
+func usesAPIKey(name string) bool {
+	return name == copilot.Name || name == deepseek.Name || name == kimi.Name || name == openrouter.Name || name == zai.Name
+}
+
 func (a *App) fetchAll(ctx context.Context, force bool) error {
 	return a.fetchAllWithProvider(ctx, force, provider.Get)
 }
@@ -219,10 +226,13 @@ func (a *App) fetchAllWithProvider(ctx context.Context, force bool, getProvider 
 		if name == "cliproxyapi" {
 			continue
 		}
-		if name == openrouter.Name || name == zai.Name {
+		if usesAPIKey(name) {
 			err := a.fetchOneWithProvider(ctx, name, force, false, getProvider)
 			switch {
-			case name == openrouter.Name && errors.Is(err, openrouter.ErrNotConfigured),
+			case name == copilot.Name && errors.Is(err, copilot.ErrNotConfigured),
+				name == deepseek.Name && errors.Is(err, deepseek.ErrNotConfigured),
+				name == kimi.Name && errors.Is(err, kimi.ErrNotConfigured),
+				name == openrouter.Name && errors.Is(err, openrouter.ErrNotConfigured),
 				name == zai.Name && errors.Is(err, zai.ErrNotConfigured):
 				fmt.Fprintf(os.Stderr, "skipping %s: provider is not configured\n", name)
 			case err != nil:

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"opentracker/internal/config"
 	"opentracker/internal/provider/claude"
@@ -89,6 +90,10 @@ func TestFetchCodexCredentials(t *testing.T) {
 		t.Fatalf("unexpected headers: %#v", header)
 	}
 	serialized, _ := json.Marshal(accounts)
+	transport, _ := json.Marshal(accountTransport(accounts[0]))
+	if strings.Contains(strings.ToLower(string(serialized)+string(transport)), "observedat") {
+		t.Fatal("observation time appeared in legacy JSON")
+	}
 	if strings.Contains(string(serialized), "management-secret") || strings.Contains(string(serialized), "chatgpt_account_id\":\"acct-1\"") || strings.Contains(string(serialized), "resetSelectorSafe") {
 		t.Fatal("credential leaked into account result")
 	}
@@ -175,6 +180,7 @@ func TestFetchFinishesCoreUsageBeforeOptionalResetCredits(t *testing.T) {
 			isolateProxyProviderEnvironment(t)
 			var mu sync.Mutex
 			var calls []string
+			var enrichmentStarted time.Time
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v8/management/credentials" {
 					_, _ = w.Write([]byte(`{"files":[{"auth_index":"z","provider":"codex","chatgpt_account_id":"acct-z"},{"auth_index":"a","provider":"codex","chatgpt_account_id":"acct-a"},{"auth_index":"b","provider":"codex","chatgpt_account_id":"acct-b"}]}`))
@@ -202,6 +208,9 @@ func TestFetchFinishesCoreUsageBeforeOptionalResetCredits(t *testing.T) {
 					}
 					_, _ = w.Write([]byte(`{"status_code":200,"body":{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":25}},"rate_limit_reset_credits":{"available_count":2,"applicable_available_count":1}}}`))
 				case resetCreditsURL:
+					mu.Lock()
+					enrichmentStarted = time.Now()
+					mu.Unlock()
 					if request.AuthIndex != "z" {
 						t.Errorf("unexpected enrichment for %q", request.AuthIndex)
 						return
@@ -239,12 +248,16 @@ func TestFetchFinishesCoreUsageBeforeOptionalResetCredits(t *testing.T) {
 			}
 			mu.Lock()
 			gotCalls := slices.Clone(calls)
+			started := enrichmentStarted
 			mu.Unlock()
 			if !slices.Equal(gotCalls, wantCalls) {
 				t.Fatalf("requests = %v, want %v", gotCalls, wantCalls)
 			}
 			for i, idx := range wantIndexes {
 				account := accounts[i]
+				if account.ObservedAt.IsZero() || (!started.IsZero() && account.ObservedAt.After(started)) {
+					t.Fatalf("observation time for %q = %s, optional enrichment started at %s", idx, account.ObservedAt, started)
+				}
 				if account.AuthIndex != idx || account.ResetTarget == nil || account.ResetTarget.AuthIndex != idx || account.ResetTarget.AccountID != "acct-"+idx {
 					t.Fatalf("account %d = %+v, want reset target for %q", i, account, idx)
 				}

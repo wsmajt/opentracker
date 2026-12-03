@@ -105,21 +105,21 @@ func (p *openRouterProvider) Fetch(ctx context.Context) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", errors.New("OpenRouter request failed")
+		return "", provider.WithFailure(provider.FailureNetwork, errors.New("OpenRouter request failed"))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return "", errors.New("OpenRouter rejected the API key")
+		return "", provider.WithFailure(provider.FailureAuth, errors.New("OpenRouter rejected the API key"))
 	case http.StatusTooManyRequests:
-		return "", errors.New("OpenRouter rate limit reached (HTTP 429); retry later")
+		return "", provider.WithFailure(provider.FailureRateLimit, errors.New("OpenRouter rate limit reached (HTTP 429); retry later"))
 	default:
 		return "", fmt.Errorf("OpenRouter returned HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return "", errors.New("cannot read OpenRouter response")
+		return "", provider.WithFailure(provider.FailureNetwork, errors.New("cannot read OpenRouter response"))
 	}
 	if len(body) > maxResponseBytes {
 		return "", errors.New("OpenRouter response is too large")

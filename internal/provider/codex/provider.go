@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"opentracker/internal/config"
@@ -33,14 +34,58 @@ type CodexProvider struct {
 	resetCreditsEndpoint string
 }
 
+type ObservationProvider struct {
+	*CodexProvider
+	observation atomic.Pointer[requestObservation]
+}
+
+type requestObservation struct {
+	credential string
+	observedAt time.Time
+}
+
 func NewProvider(appCfg *config.Config) (provider.Provider, error) {
 	_ = appCfg
+	return newCodexProvider(), nil
+}
 
+func NewObservationProvider(appCfg *config.Config) (*ObservationProvider, error) {
+	_ = appCfg
+	return &ObservationProvider{CodexProvider: newCodexProvider()}, nil
+}
+
+func newCodexProvider() *CodexProvider {
 	return &CodexProvider{
 		client:               &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		usageEndpoint:        usageURL,
 		resetCreditsEndpoint: resetCreditsURL,
-	}, nil
+	}
+}
+
+func (o *ObservationProvider) Fetch(ctx context.Context) (string, error) {
+	var observation requestObservation
+	data, err := o.fetch(ctx, &observation)
+	if err != nil {
+		o.observation.Store(nil)
+	} else {
+		o.observation.Store(&observation)
+	}
+	return data, err
+}
+
+// ObservationCredential returns secret material for the last completed fetch, or an empty string after failure.
+func (o *ObservationProvider) ObservationCredential() string {
+	if observation := o.observation.Load(); observation != nil {
+		return observation.credential
+	}
+	return ""
+}
+
+func (o *ObservationProvider) ObservationTime() time.Time {
+	if observation := o.observation.Load(); observation != nil {
+		return observation.observedAt
+	}
+	return time.Time{}
 }
 
 func (o *CodexProvider) Name() string {
@@ -48,6 +93,10 @@ func (o *CodexProvider) Name() string {
 }
 
 func (o *CodexProvider) Fetch(ctx context.Context) (string, error) {
+	return o.fetch(ctx, nil)
+}
+
+func (o *CodexProvider) fetch(ctx context.Context, observation *requestObservation) (string, error) {
 	auth, err := loadAuth()
 	if err != nil {
 		return "", fmt.Errorf("cannot read Codex auth: %w", err)
@@ -63,6 +112,10 @@ func (o *CodexProvider) Fetch(ctx context.Context) (string, error) {
 	body, err := o.get(ctx, usageEndpoint, auth)
 	if err != nil {
 		return "", err
+	}
+	if observation != nil {
+		observation.observedAt = time.Now()
+		observation.credential = fmt.Sprintf("%d:%s%s", len(auth.AccessToken), auth.AccessToken, auth.AccountID)
 	}
 
 	var api UsageResponse

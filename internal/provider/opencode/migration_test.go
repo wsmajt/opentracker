@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,6 +347,49 @@ func TestConfiguredCredentialCleansResidualLegacyFileAfterVerifiedRead(t *testin
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("residual cookie file remains (stat error %v)", err)
+	}
+}
+
+func TestReadOnlyProviderPreservesLegacyCookies(t *testing.T) {
+	appCfg, path := prepareLegacy(t)
+	if _, err := NewReadOnlyProvider(appCfg, "go"); err == nil {
+		t.Fatal("expected an error when credentials need migration")
+	}
+	store := &putCountingCredentialStore{fakeCredentialStore: newFakeCredentialStore()}
+	id, err := SaveCredential(store, "wrk_account", validCookies("keyring-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(&OpenCodeConfig{Workspace: "wrk_account", CredentialID: id})
+	appCfg.Providers["opencode"] = raw
+	p, err := buildProvider(appCfg, "go", store, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zen, err := buildProvider(appCfg, "zen", store, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ObservationCredential(); len(got) != 64 || got == id || got != zen.ObservationCredential() {
+		t.Fatal("expected the same opaque credential identity for both plans")
+	}
+	if store.putCalls != 1 {
+		t.Fatalf("credential writes = %d, want only the test setup write", store.putCalls)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != legacyCookieLine {
+		t.Fatalf("legacy cookie file changed: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/usage" {
+			http.Redirect(w, r, "/other-workspace", http.StatusFound)
+			return
+		}
+		t.Error("read-only fetch followed the redirect")
+		_, _ = w.Write([]byte(`{"access":{"meters":{"week":{"limitMicroCents":100,"usedMicroCents":10}}}}`))
+	}))
+	defer server.Close()
+	if payload, err := p.fetch(t.Context(), server.URL+"/usage"); err == nil || err.Error() != "HTTP 302" || payload != "" {
+		t.Fatalf("redirect returned payload %q and error %v", payload, err)
 	}
 }
 

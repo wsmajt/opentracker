@@ -21,19 +21,126 @@ import (
 	"opentracker/internal/provider"
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
+	"opentracker/internal/provider/copilot"
+	"opentracker/internal/provider/deepseek"
+	"opentracker/internal/provider/kimi"
 	"opentracker/internal/provider/openrouter"
 	"opentracker/internal/provider/zai"
 )
 
 func TestMain(m *testing.M) {
 	keyring.MockInit()
-	for _, key := range []string{openrouter.EnvKey, zai.EnvKey} {
+	for _, key := range []string{copilot.TokenEnv, deepseek.EnvKey, kimi.EnvKey, openrouter.EnvKey, zai.EnvKey} {
 		if err := os.Unsetenv(key); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 	}
 	os.Exit(m.Run())
+}
+
+func TestEnvOnlyProvidersBypassCacheAndDoNotPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		missing error
+	}{
+		{copilot.Name, copilot.ErrNotConfigured},
+		{kimi.Name, kimi.ErrNotConfigured},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := cache.New(t.TempDir())
+			if err := c.Set(tc.name, []model.ProviderResult{{Provider: tc.name, Usage: "stale"}}, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			a := &App{config: &config.Config{}, cache: c}
+			calls := 0
+			for _, force := range []bool{false, true} {
+				out, _, err := captureFetchOutput(t, func() error {
+					return a.Fetch(t.Context(), tc.name, force)
+				})
+				if out != "" || !errors.Is(err, tc.missing) {
+					t.Fatalf("force=%t: stdout=%q, error=%v", force, out, err)
+				}
+				out, _, err = captureFetchOutput(t, func() error {
+					return a.fetchOneWithProvider(t.Context(), tc.name, force, true, func(string, *config.Config) (provider.Provider, error) {
+						return &fakeCodexProvider{calls: &calls, usage: "fresh"}, nil
+					})
+				})
+				if err != nil || !strings.Contains(out, `"provider": "`+tc.name+`"`) || !strings.Contains(out, `"usage": "fresh"`) {
+					t.Fatalf("force=%t: stdout=%q, error=%v", force, out, err)
+				}
+			}
+			var cached []model.ProviderResult
+			if calls != 2 || !c.Get(tc.name, &cached) || len(cached) != 1 || cached[0].Usage != "stale" {
+				t.Fatalf("fetch ran %d times; cache = %#v", calls, cached)
+			}
+		})
+	}
+}
+
+func TestFetchAllSkipsMissingEnvCredentialsAndReportsRequestFailures(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("OPENTRACKER_CODEX_ACCESS_TOKEN", "test-codex-token")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	t.Setenv("OPENTRACKER_CLAUDE_ACCESS_TOKEN", "")
+	t.Setenv(cliproxyapi.EnvKey, "")
+	a := &App{config: &config.Config{}, cache: cache.New(t.TempDir())}
+	for _, failing := range []string{"", copilot.Name, kimi.Name} {
+		out, stderr, err := captureFetchOutput(t, func() error {
+			return a.fetchAllWithProvider(t.Context(), false, func(name string, cfg *config.Config) (provider.Provider, error) {
+				switch name {
+				case failing:
+					return &fakeCodexProvider{err: errors.New("test request failure")}, nil
+				case "codex":
+					return &fakeCodexProvider{usage: "codex result"}, nil
+				default:
+					return provider.Get(name, cfg)
+				}
+			})
+		})
+		if (err != nil) != (failing != "") || !strings.Contains(out, "codex result") {
+			t.Fatalf("failing=%q: stdout=%q, stderr=%q, error=%v", failing, out, stderr, err)
+		}
+		for _, name := range []string{copilot.Name, kimi.Name} {
+			want := "skipping " + name + ": provider is not configured"
+			if name == failing {
+				want = "error fetching " + name + ": fetch failed for " + name + ": test request failure"
+			}
+			if !strings.Contains(stderr, want) {
+				t.Fatalf("failing=%q: stderr=%q, want %q", failing, stderr, want)
+			}
+		}
+	}
+}
+
+func TestDeepSeekFetchDoesNotUseCachedBalance(t *testing.T) {
+	c := cache.New(t.TempDir())
+	if err := c.Set(deepseek.Name, []model.ProviderResult{{Provider: deepseek.Name, Usage: "stale"}}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{config: &config.Config{}, cache: c}
+	out, _, err := captureFetchOutput(t, func() error {
+		return a.Fetch(t.Context(), deepseek.Name, false)
+	})
+	if !errors.Is(err, deepseek.ErrNotConfigured) || out != "" {
+		t.Fatalf("missing key: error = %v, output = %q", err, out)
+	}
+	for i, force := range []bool{false, true} {
+		total := fmt.Sprintf("%d.0010", i)
+		out, _, err := captureFetchOutput(t, func() error {
+			return a.fetchOneWithProvider(t.Context(), deepseek.Name, force, false, func(string, *config.Config) (provider.Provider, error) {
+				return &fakeCodexProvider{usage: deepseek.Usage{Balances: []deepseek.Balance{{Currency: "USD", Total: total}}}}, nil
+			})
+		})
+		if err != nil || !strings.Contains(out, `"provider": "deepseek"`) || !strings.Contains(out, `"total": "`+total+`"`) {
+			t.Fatalf("output = %q, error = %v", out, err)
+		}
+	}
+	var cached []model.ProviderResult
+	if !c.Get(deepseek.Name, &cached) || len(cached) != 1 || cached[0].Usage != "stale" {
+		t.Fatal("DeepSeek fetch changed the existing cache entry")
+	}
 }
 
 func TestZAIFetchBypassesCache(t *testing.T) {
@@ -73,6 +180,8 @@ func TestFetchAllDistinguishesZAIFailureFromMissingKey(t *testing.T) {
 				switch name {
 				case zai.Name:
 					return nil, failure
+				case deepseek.Name:
+					return nil, deepseek.ErrNotConfigured
 				case openrouter.Name:
 					return nil, openrouter.ErrNotConfigured
 				default:
@@ -86,6 +195,36 @@ func TestFetchAllDistinguishesZAIFailureFromMissingKey(t *testing.T) {
 			prefix = "error fetching zai:"
 		}
 		if (err != nil) != wantFailure || !strings.Contains(stderr, prefix) || !strings.Contains(out, "codex result") {
+			t.Fatalf("error = %v, stdout = %q, stderr = %q", err, out, stderr)
+		}
+	}
+}
+
+func TestFetchAllSkipsMissingDeepSeekKeyAndReportsFetchFailures(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("OPENTRACKER_CODEX_ACCESS_TOKEN", "test-codex-token")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	t.Setenv("OPENTRACKER_CLAUDE_ACCESS_TOKEN", "")
+	t.Setenv(cliproxyapi.EnvKey, "")
+	a := &App{config: &config.Config{}, cache: cache.New(t.TempDir())}
+	for _, failure := range []error{nil, errors.New("test request failure")} {
+		out, stderr, err := captureFetchOutput(t, func() error {
+			return a.fetchAllWithProvider(t.Context(), false, func(name string, cfg *config.Config) (provider.Provider, error) {
+				if name == "codex" {
+					return &fakeCodexProvider{usage: "codex result"}, nil
+				}
+				if name == deepseek.Name && failure != nil {
+					return &fakeCodexProvider{err: failure}, nil
+				}
+				return provider.Get(name, cfg)
+			})
+		})
+		prefix := "skipping deepseek:"
+		if failure != nil {
+			prefix = "error fetching deepseek:"
+		}
+		if (err != nil) != (failure != nil) || !strings.Contains(stderr, prefix) || !strings.Contains(out, "codex result") {
 			t.Fatalf("error = %v, stdout = %q, stderr = %q", err, out, stderr)
 		}
 	}
@@ -791,7 +930,13 @@ func TestSharedCodexSeatsStaySeparateFromLocalAccount(t *testing.T) {
 				files := fmt.Sprintf(`{"files":[{"auth_index":"seat-one","provider":"codex","chatgpt_account_id":"team-id"},{"auth_index":%q,"provider":"codex","chatgpt_account_id":"team-id"}]}`, second)
 				a := isolatedClaudeProxyApp(t, files, nil, "")
 				t.Setenv("OPENTRACKER_CODEX_ACCESS_TOKEN", "fake-local-token")
-				getProvider := func(name string, _ *config.Config) (provider.Provider, error) {
+				getProvider := func(name string, cfg *config.Config) (provider.Provider, error) {
+					if (name == copilot.Name || name == kimi.Name) && command == "all" {
+						return provider.Get(name, cfg)
+					}
+					if name == deepseek.Name && command == "all" {
+						return nil, deepseek.ErrNotConfigured
+					}
 					if name == openrouter.Name && command == "all" {
 						return nil, openrouter.ErrNotConfigured
 					}
@@ -884,7 +1029,13 @@ func TestFetchAllDeduplicatesCodexOnlyAfterSuccessfulLocalFetch(t *testing.T) {
 			a := &App{config: &config.Config{Providers: map[string]json.RawMessage{}}, cache: cache.New(t.TempDir())}
 			localCalls := 0
 			out, stderr, err := captureFetchOutput(t, func() error {
-				return a.fetchAllWithProvider(context.Background(), false, func(name string, _ *config.Config) (provider.Provider, error) {
+				return a.fetchAllWithProvider(context.Background(), false, func(name string, cfg *config.Config) (provider.Provider, error) {
+					if name == copilot.Name || name == kimi.Name {
+						return provider.Get(name, cfg)
+					}
+					if name == deepseek.Name {
+						return nil, deepseek.ErrNotConfigured
+					}
 					if name == openrouter.Name {
 						return nil, openrouter.ErrNotConfigured
 					}

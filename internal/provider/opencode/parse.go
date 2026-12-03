@@ -142,6 +142,41 @@ func usageWindowFromMeter(meter goMeterJSON, resetsAt *time.Time) *UsageWindow {
 	}
 }
 
+func parseGoObservation(payload string) (GoUsage, error) {
+	var status struct {
+		Access *struct {
+			Meters map[string]json.RawMessage `json:"meters"`
+		} `json:"access"`
+	}
+	if err := json.Unmarshal([]byte(payload), &status); err != nil {
+		return GoUsage{}, fmt.Errorf("invalid go status JSON: %w", err)
+	}
+	if status.Access == nil {
+		return GoUsage{}, fmt.Errorf("no usage meters found in go status response")
+	}
+	meterWindow := func(name string) *UsageWindow {
+		var meter goMeterJSON
+		if err := json.Unmarshal(status.Access.Meters[name], &meter); err != nil {
+			return nil
+		}
+		used, usedOK := new(big.Int).SetString(meter.UsedMicroCents.raw, 10)
+		limit, limitOK := new(big.Int).SetString(meter.LimitMicroCents.raw, 10)
+		if !usedOK || !limitOK || used.Sign() < 0 || limit.Sign() <= 0 {
+			return nil
+		}
+		window := &UsageWindow{UsedPercent: usedPercentOf(meter.UsedMicroCents, meter.LimitMicroCents)}
+		if meter.ResetsAt != nil {
+			window.ResetsAt = meter.ResetsAt.UTC().Format(time.RFC3339Nano)
+		}
+		return window
+	}
+	usage := GoUsage{Rolling: meterWindow("fiveHour"), Weekly: meterWindow("week"), Monthly: meterWindow("month")}
+	if usage.Rolling == nil && usage.Weekly == nil && usage.Monthly == nil {
+		return GoUsage{}, fmt.Errorf("no valid usage meters found in go status response")
+	}
+	return usage, nil
+}
+
 // billingStatusResponse mirrors the console billing status API payload
 // (GET /console/api/billing/status).
 type billingStatusResponse struct {

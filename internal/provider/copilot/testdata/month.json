@@ -1,0 +1,9 @@
+{
+  "timePeriod": {"year": 2026, "month": 12},
+  "user": "Example-User",
+  "usageItems": [
+    {"product":"Copilot","sku":"fixture-a","model":"fixture-model","unitType":"fixture-unit-a","pricePerUnit":0.01,"grossQuantity":12.125,"discountQuantity":2.125,"netQuantity":10,"grossAmount":0.12125,"discountAmount":0.02125,"netAmount":0.1},
+    {"product":"copilot","sku":"fixture-b","model":"fixture-model","unitType":"fixture-unit-b","pricePerUnit":0.02,"grossQuantity":5,"discountQuantity":0,"netQuantity":5,"grossAmount":0.1,"discountAmount":0,"netAmount":0},
+    {"product":"other","sku":"fixture-c","model":"fixture-model","unitType":"fixture-unit-a","pricePerUnit":0.01,"grossQuantity":99,"discountQuantity":0,"netQuantity":99,"grossAmount":0.99,"discountAmount":0,"netAmount":0.99}
+  ]
+}

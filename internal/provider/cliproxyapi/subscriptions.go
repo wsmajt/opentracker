@@ -17,12 +17,14 @@ import (
 const subscriptionsURL = "https://chatgpt.com/backend-api/subscriptions"
 
 type Subscription struct {
-	AccountID     string `json:"accountId"`
-	Plan          string `json:"plan,omitempty"`
-	ActiveUntil   string `json:"activeUntil"`
-	WillRenew     *bool  `json:"willRenew,omitempty"`
-	BillingPeriod string `json:"billingPeriod,omitempty"`
-	Source        string `json:"source"`
+	AccountID       string `json:"accountId"`
+	Plan            string `json:"plan,omitempty"`
+	ActiveUntil     string `json:"activeUntil"`
+	ExactDate       bool   `json:"exactDate,omitempty"`
+	AccountVerified bool   `json:"accountVerified,omitempty"`
+	WillRenew       *bool  `json:"willRenew,omitempty"`
+	BillingPeriod   string `json:"billingPeriod,omitempty"`
+	Source          string `json:"source"`
 }
 
 type subscriptionCredential struct {
@@ -242,21 +244,25 @@ func fetchLiveSubscription(ctx context.Context, key, id, index string) (Subscrip
 	if json.Unmarshal(body, &data) != nil {
 		return Subscription{}, subscriptionMalformed
 	}
+	accountVerified := false
 	for _, field := range []string{"account_id", "accountId", "chatgpt_account_id", "chatgptAccountId"} {
-		if value, exists := data[field]; exists && value != id {
-			return Subscription{}, subscriptionMismatch
+		if value, exists := data[field]; exists {
+			if value != id {
+				return Subscription{}, subscriptionMismatch
+			}
+			accountVerified = true
 		}
 	}
 	var renew *bool
 	if value, ok := data["will_renew"].(bool); ok {
 		renew = &value
 	}
-	date := subscriptionDate(data["active_until"])
+	date, exact := subscriptionDate(data["active_until"])
 	if date == "" {
 		return Subscription{}, subscriptionMalformed
 	}
 	return Subscription{
-		AccountID: id, ActiveUntil: date, Source: "live",
+		AccountID: id, ActiveUntil: date, ExactDate: exact, AccountVerified: accountVerified, Source: "live",
 		Plan: subscriptionPlan(data["plan_type"]), WillRenew: renew,
 		BillingPeriod: subscriptionBillingPeriod(data["billing_period"]),
 	}, 0
@@ -274,7 +280,7 @@ func tokenSubscription(id string, row credential) (Subscription, bool) {
 			if projection["chatgpt_account_id"] != id && projection["chatgptAccountId"] != id {
 				continue
 			}
-			date := subscriptionDate(projection["chatgpt_subscription_active_until"])
+			date, _ := subscriptionDate(projection["chatgpt_subscription_active_until"])
 			if date == "" {
 				continue
 			}
@@ -303,17 +309,17 @@ func mergeTokenSubscriptions(first, second Subscription) Subscription {
 	return first
 }
 
-func subscriptionDate(value any) string {
+func subscriptionDate(value any) (string, bool) {
 	s, _ := value.(string)
 	for _, layout := range []string{time.RFC3339, time.DateOnly} {
 		if date, err := time.Parse(layout, s); err == nil {
 			date = date.UTC()
 			if date.Year() >= 1 && date.Year() <= 9999 {
-				return date.Format(time.RFC3339Nano)
+				return date.Format(time.RFC3339Nano), layout == time.RFC3339
 			}
 		}
 	}
-	return ""
+	return "", false
 }
 
 func subscriptionPlan(value any) string {

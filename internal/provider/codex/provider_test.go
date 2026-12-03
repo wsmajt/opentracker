@@ -9,7 +9,74 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestObservationUsesAuthFromSuccessfulUsageRequest(t *testing.T) {
+	t.Setenv(envAccessToken, " first-token ")
+	t.Setenv(envAccountID, " workspace ")
+	detailsStarted := make(chan time.Time, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer first-token" || r.Header.Get("ChatGPT-Account-Id") != "workspace" {
+			t.Error("request did not use the original token and workspace")
+		}
+		if r.URL.Path == "/usage" {
+			t.Setenv(envAccessToken, "later-token")
+			t.Setenv(envAccountID, "later-workspace")
+			_, _ = fmt.Fprint(w, `{"plan_type":"plus"}`)
+			return
+		}
+		detailsStarted <- time.Now()
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+	p, err := NewObservationProvider(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.usageEndpoint = server.URL + "/usage"
+	p.resetCreditsEndpoint = server.URL + "/details"
+	if p.ObservationCredential() != "" || !p.ObservationTime().IsZero() {
+		t.Fatal("observation exists before the first fetch")
+	}
+	started := time.Now()
+	data, err := p.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ObservationCredential() != "11:first-tokenworkspace" {
+		t.Error("observation did not capture the original token and workspace")
+	}
+	if strings.Contains(data, "first-token") {
+		t.Error("fetch envelope contains the token")
+	}
+	select {
+	case detailsTime := <-detailsStarted:
+		if got := p.ObservationTime(); got.Before(started) || got.After(detailsTime) {
+			t.Errorf("observation time %v is outside the core request", got)
+		}
+	default:
+		t.Fatal("fetch did not request reset details")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := p.Fetch(ctx); err == nil {
+		t.Fatal("canceled fetch succeeded")
+	}
+	if p.ObservationCredential() != "" || !p.ObservationTime().IsZero() {
+		t.Fatal("failed fetch left a previous observation available")
+	}
+}
+
+func TestLegacyProviderDoesNotExposeObservationCredential(t *testing.T) {
+	p, err := NewProvider(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.(interface{ ObservationCredential() string }); ok {
+		t.Fatal("legacy provider exposes observation credentials")
+	}
+}
 
 func TestFetchReadsResetCreditDetailsWithoutBlockingUsage(t *testing.T) {
 	for _, tc := range []struct {

@@ -34,6 +34,13 @@ func FromCookies(cookies []*http.Cookie) *Fetcher {
 	}
 }
 
+// FromCookiesNoRedirect returns redirect responses without following them.
+func FromCookiesNoRedirect(cookies []*http.Cookie) *Fetcher {
+	f := FromCookies(cookies)
+	f.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return f
+}
+
 func (f *Fetcher) Get(ctx context.Context, targetURL string, headers map[string]string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
