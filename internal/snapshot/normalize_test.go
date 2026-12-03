@@ -48,6 +48,8 @@ func TestNormalize(t *testing.T) {
 		{"deepseek", `{"available":false,"balances":[{"total":"0.00","currency":"USD"},{"total":"1.23","currency":"CNY"},{"total":"0","currency":"private-marker"}]}`, `"amounts":[{"kind":"balance","value":"1.23","currency":"CNY"},{"kind":"balance","value":"0.00","currency":"USD"}],"billing":{"available":false}`},
 		{"copilot", `{"timePeriod":{"year":2026,"month":2},"usageItems":[{"product":"copilot","sku":"private-marker","model":"private-marker","unitType":"private-marker","grossQuantity":2.00,"discountQuantity":1e0,"netQuantity":1},{"product":"Copilot","unitType":"another-unit","grossQuantity":0,"discountQuantity":0,"netQuantity":0}]}`, `"creditUsage":[{"kind":"usage","unit":"unknown","period":"2026-02","grossQuantity":"0","discountQuantity":"0","netQuantity":"0"},{"kind":"usage","unit":"unknown","period":"2026-02","grossQuantity":"2.00","discountQuantity":"1e0","netQuantity":"1"}]`},
 		{"kimi", `{"experimental":true,"windows":[{"id":"7d","used_percent":18},{"id":"private-marker","used_percent":1},{"id":"5h","used_percent":0,"reset_at":"2026-12-03T11:00:00Z"}]}`, `"windows":[{"key":"5h","usedPercent":0,"resetsAt":"2026-12-03T11:00:00Z"},{"key":"7d","usedPercent":18}],"experimental":true`},
+		{"cursor", `{"experimental":true,"plan":"private-marker","windows":[{"id":"monthly","usedPercent":0,"resetsAt":"2026-12-30T00:00:00Z"},{"id":"private-marker","usedPercent":3}]}`, `"windows":[{"key":"monthly","usedPercent":0,"resetsAt":"2026-12-30T00:00:00Z"}],"experimental":true`},
+		{"cursor", `{"experimental":true,"windows":[],"spendUsd":"12.4800"}`, `"amounts":[{"kind":"spend","value":"12.4800","currency":"USD"}],"experimental":true`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider, func(t *testing.T) {

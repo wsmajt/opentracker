@@ -7,6 +7,7 @@ import (
 
 	"opentracker/internal/provider"
 	"opentracker/internal/provider/copilot"
+	"opentracker/internal/provider/cursor"
 	"opentracker/internal/provider/deepseek"
 	"opentracker/internal/provider/kimi"
 	"opentracker/internal/provider/zai"
@@ -101,6 +102,8 @@ func providerLoginDescription(name string) string {
 		return "Save an OpenRouter API key in the system keyring"
 	case copilot.Name:
 		return "No login command. Set " + copilot.TokenEnv + " to a GitHub personal access token."
+	case cursor.Name:
+		return "No login command. Run 'cursor-agent login'."
 	case deepseek.Name:
 		return "Save a DeepSeek API key in the system keyring"
 	case kimi.Name:
@@ -113,6 +116,9 @@ func providerLoginDescription(name string) string {
 }
 
 func providerFetchLabel(name string) string {
+	if name == cursor.Name {
+		return name + " (experimental; uses the local cursor-agent sign-in on Linux)"
+	}
 	if name == copilot.Name {
 		return name + " (GitHub Copilot personal billing AI credit usage; set " + copilot.TokenEnv + ")"
 	}

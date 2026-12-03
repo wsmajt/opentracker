@@ -8,6 +8,7 @@ import (
 	_ "opentracker/internal/provider/cliproxyapi"
 	_ "opentracker/internal/provider/codex"
 	_ "opentracker/internal/provider/copilot"
+	_ "opentracker/internal/provider/cursor"
 	_ "opentracker/internal/provider/deepseek"
 	_ "opentracker/internal/provider/kimi"
 	_ "opentracker/internal/provider/opencode"

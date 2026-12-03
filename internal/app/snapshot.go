@@ -17,6 +17,7 @@ import (
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
 	"opentracker/internal/provider/copilot"
+	"opentracker/internal/provider/cursor"
 	"opentracker/internal/provider/deepseek"
 	"opentracker/internal/provider/kimi"
 	"opentracker/internal/provider/opencode"
@@ -307,7 +308,7 @@ func snapshotErrorCode(err error, fallback snapshot.Code) snapshot.Code {
 			return code
 		}
 	}
-	if errors.Is(err, copilot.ErrNotConfigured) || errors.Is(err, deepseek.ErrNotConfigured) ||
+	if errors.Is(err, copilot.ErrNotConfigured) || errors.Is(err, cursor.ErrNotConfigured) || errors.Is(err, deepseek.ErrNotConfigured) ||
 		errors.Is(err, kimi.ErrNotConfigured) || errors.Is(err, openrouter.ErrNotConfigured) || errors.Is(err, zai.ErrNotConfigured) {
 		return snapshot.CodeNotConfigured
 	}

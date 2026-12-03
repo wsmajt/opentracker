@@ -22,6 +22,7 @@ import (
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
 	"opentracker/internal/provider/copilot"
+	"opentracker/internal/provider/cursor"
 	"opentracker/internal/provider/deepseek"
 	"opentracker/internal/provider/kimi"
 	"opentracker/internal/provider/opencode"
@@ -103,7 +104,7 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 
 	// Ensure provider is configured before reading cache so auth-sensitive providers
 	// do not return data for a stale or different account.
-	if providerName != "claude" && !usesAPIKey(providerName) && !a.isConfigured(providerName) {
+	if providerName != "claude" && providerName != cursor.Name && !usesAPIKey(providerName) && !a.isConfigured(providerName) {
 		if !prompt {
 			return fmt.Errorf("provider is not configured")
 		}
@@ -131,7 +132,7 @@ func (a *App) fetchOneWithProviderMode(ctx context.Context, providerName string,
 	// Codex usage can reset outside OpenTracker, so cached results may be stale.
 	// Its legacy cache key is also shared across accounts.
 	// An API key can change between calls, so never reuse results across keys.
-	cacheable := providerName != "codex" && !usesAPIKey(providerName)
+	cacheable := providerName != "codex" && providerName != cursor.Name && !usesAPIKey(providerName)
 	if cacheable && !force {
 		var cached []model.ProviderResult
 		if a.cache.Get(cacheKey, &cached) {
@@ -226,10 +227,11 @@ func (a *App) fetchAllWithProvider(ctx context.Context, force bool, getProvider 
 		if name == "cliproxyapi" {
 			continue
 		}
-		if usesAPIKey(name) {
+		if usesAPIKey(name) || name == cursor.Name {
 			err := a.fetchOneWithProvider(ctx, name, force, false, getProvider)
 			switch {
 			case name == copilot.Name && errors.Is(err, copilot.ErrNotConfigured),
+				name == cursor.Name && errors.Is(err, cursor.ErrNotConfigured),
 				name == deepseek.Name && errors.Is(err, deepseek.ErrNotConfigured),
 				name == kimi.Name && errors.Is(err, kimi.ErrNotConfigured),
 				name == openrouter.Name && errors.Is(err, openrouter.ErrNotConfigured),

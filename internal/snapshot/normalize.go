@@ -41,7 +41,7 @@ func NormalizeOpenCodeMeasured(usage opencode.GoUsage, observedAt time.Time) (Ob
 // Normalize projects a provider's public usage DTO. observedAt must be the fresh fetch time.
 func Normalize(providerName string, usage any, observedAt time.Time) (Observation, error) {
 	switch providerName {
-	case "opencode-zen", "codex", "claude", "zai", "openrouter", "deepseek", "copilot", "kimi":
+	case "opencode-zen", "codex", "claude", "zai", "openrouter", "deepseek", "copilot", "kimi", "cursor":
 	default:
 		// OpenCode Go's public DTO does not distinguish absent meters from zero usage.
 		return Observation{}, CodeUnsupported
@@ -84,6 +84,26 @@ func Normalize(providerName string, usage any, observedAt time.Time) (Observatio
 		return o, nil
 	case "kimi":
 		o.addKimi(data)
+	case "cursor":
+		if !get[bool](data["experimental"]) {
+			return Observation{}, CodeInvalidResponse
+		}
+		experimental := true
+		o.Experimental = &experimental
+		seen := map[string]bool{}
+		for _, row := range get[[]object](data["windows"]) {
+			key := get[string](row["id"])
+			if (key != "monthly" && key != "plan") || seen[key] {
+				continue
+			}
+			if w, ok := usageWindow(key, row["usedPercent"], row["resetsAt"]); ok && w.UsedPercent >= 0 {
+				o.Windows = append(o.Windows, w)
+				seen[key] = true
+			}
+		}
+		if spend := get[string](data["spendUsd"]); digits.MatchString(spend) && !strings.HasPrefix(spend, "-") {
+			o.addAmount(Spend, spend, "USD", "")
+		}
 	}
 	if len(o.Windows) == 0 && len(o.Amounts) == 0 && len(o.CreditUsage) == 0 && o.Billing == nil {
 		return Observation{}, CodeInvalidResponse

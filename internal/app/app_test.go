@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"opentracker/internal/provider/cliproxyapi"
 	"opentracker/internal/provider/codex"
 	"opentracker/internal/provider/copilot"
+	"opentracker/internal/provider/cursor"
 	"opentracker/internal/provider/deepseek"
 	"opentracker/internal/provider/kimi"
 	"opentracker/internal/provider/openrouter"
@@ -29,14 +31,28 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
 	keyring.MockInit()
+	xdg, err := os.MkdirTemp("", "opentracker-test-config-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(xdg) }()
+	if err := os.Setenv("XDG_CONFIG_HOME", xdg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	for _, key := range []string{copilot.TokenEnv, deepseek.EnvKey, kimi.EnvKey, openrouter.EnvKey, zai.EnvKey} {
 		if err := os.Unsetenv(key); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
 	}
-	os.Exit(m.Run())
+	return m.Run()
 }
 
 func TestEnvOnlyProvidersBypassCacheAndDoNotPrompt(t *testing.T) {
@@ -46,8 +62,12 @@ func TestEnvOnlyProvidersBypassCacheAndDoNotPrompt(t *testing.T) {
 	}{
 		{copilot.Name, copilot.ErrNotConfigured},
 		{kimi.Name, kimi.ErrNotConfigured},
+		{cursor.Name, cursor.ErrNotConfigured},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == cursor.Name && runtime.GOOS != "linux" {
+				t.Skip("Cursor fetch is available only on Linux")
+			}
 			c := cache.New(t.TempDir())
 			if err := c.Set(tc.name, []model.ProviderResult{{Provider: tc.name, Usage: "stale"}}, time.Minute); err != nil {
 				t.Fatal(err)
@@ -75,6 +95,38 @@ func TestEnvOnlyProvidersBypassCacheAndDoNotPrompt(t *testing.T) {
 				t.Fatalf("fetch ran %d times; cache = %#v", calls, cached)
 			}
 		})
+	}
+}
+
+func TestFetchAllOnlySkipsCursorWhenAuthFileIsMissing(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Cursor fetch is available only on Linux")
+	}
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv(cliproxyapi.EnvKey, "")
+	a := &App{config: &config.Config{}, cache: cache.New(t.TempDir())}
+	fetch := func() error {
+		return a.fetchAllWithProvider(t.Context(), false, func(name string, cfg *config.Config) (provider.Provider, error) {
+			if name == cursor.Name {
+				return provider.Get(name, cfg)
+			}
+			return &fakeCodexProvider{usage: "test result"}, nil
+		})
+	}
+	_, stderr, err := captureFetchOutput(t, fetch)
+	if err != nil || !strings.Contains(stderr, "skipping cursor:") {
+		t.Fatalf("missing auth: stderr=%q, error=%v", stderr, err)
+	}
+	if err := os.Mkdir(filepath.Join(xdg, "cursor"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(xdg, "cursor", "auth.json"), []byte(`{"accessToken":"private-test-value"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, err = captureFetchOutput(t, fetch)
+	if err == nil || !strings.Contains(stderr, "error fetching cursor:") || strings.Contains(stderr, "private-test-value") {
+		t.Fatalf("invalid auth: stderr=%q, error=%v", stderr, err)
 	}
 }
 
@@ -931,7 +983,7 @@ func TestSharedCodexSeatsStaySeparateFromLocalAccount(t *testing.T) {
 				a := isolatedClaudeProxyApp(t, files, nil, "")
 				t.Setenv("OPENTRACKER_CODEX_ACCESS_TOKEN", "fake-local-token")
 				getProvider := func(name string, cfg *config.Config) (provider.Provider, error) {
-					if (name == copilot.Name || name == kimi.Name) && command == "all" {
+					if (name == copilot.Name || name == kimi.Name || name == cursor.Name) && command == "all" {
 						return provider.Get(name, cfg)
 					}
 					if name == deepseek.Name && command == "all" {
@@ -1030,7 +1082,7 @@ func TestFetchAllDeduplicatesCodexOnlyAfterSuccessfulLocalFetch(t *testing.T) {
 			localCalls := 0
 			out, stderr, err := captureFetchOutput(t, func() error {
 				return a.fetchAllWithProvider(context.Background(), false, func(name string, cfg *config.Config) (provider.Provider, error) {
-					if name == copilot.Name || name == kimi.Name {
+					if name == copilot.Name || name == kimi.Name || name == cursor.Name {
 						return provider.Get(name, cfg)
 					}
 					if name == deepseek.Name {
