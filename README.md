@@ -1,17 +1,18 @@
 # OpenTracker
 
-A lightweight CLI tool for tracking AI provider usage limits. It supports OpenCode, Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, OpenRouter, DeepSeek, experimental z.ai Global plans, GitHub Copilot personal AI credit usage, and experimental Kimi Code quotas.
+A lightweight CLI tool for tracking AI provider quotas, API balances, and spending.
 
 ## Features
 
 - **Usage tracking** - Monitor rolling, weekly, and monthly usage percentages
 - **API balances** - Read the DeepSeek account balance in USD or CNY, with exact decimals, from DeepSeek's official balance API
-- **Multiple providers** - OpenCode (Go/Zen plans), Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, OpenRouter, DeepSeek, experimental z.ai Global plans, GitHub Copilot personal AI credit usage, and experimental Kimi Code quotas
+- **Multiple providers** - OpenCode (Go/Zen plans), Codex, Claude Code OAuth, CLIProxyAPI proxy accounts, OpenRouter, DeepSeek, GitHub Copilot personal AI credit usage, and experimental z.ai Global, Kimi Code, and Cursor usage
 - **Multiple plans** - Support for different OpenCode plans (go, zen) sharing the same workspace and cookies
 - **Verified setup** - Detects the OpenCode workspace from the imported authenticated browser session before saving configuration
 - **Automatic cookie import** - Scans Chrome, Firefox, Zen Browser, and more for session cookies
 - **Clean JSON output** - Pipe-friendly output for integration with other tools
-- **Codex subscriptions** - Best-effort subscription metadata for proxy Codex workspaces through CLIProxyAPI
+- **Subscriptions** - Best-effort period dates for proxy Codex workspaces and OpenCode Go, not next-payment dates
+- **Normalized reports** - One versioned JSON document across providers, with opt-in local history
 - **Setup diagnostics** - `opentracker doctor` checks the running binary, keyring, and CLIProxyAPI setup without changing anything
 
 ## Quick Start
@@ -50,6 +51,9 @@ export OPENTRACKER_COPILOT_TOKEN=<token>
 # Kimi Code has no login command; export an access token (experimental)
 export OPENTRACKER_KIMI_ACCESS_TOKEN=<token>
 
+# Cursor: sign in with Cursor's CLI (experimental, Linux only)
+cursor-agent login
+
 # Fetch usage
 opentracker fetch opencode-go
 opentracker fetch codex
@@ -60,6 +64,7 @@ opentracker fetch deepseek
 opentracker fetch zai
 opentracker fetch copilot
 opentracker fetch kimi
+opentracker fetch cursor
 
 # Show today's local OpenCode totals
 opentracker stats opencode
@@ -85,7 +90,7 @@ sudo make install
 yay -S opentracker-cli
 ```
 
-This source tree builds OpenTracker `1.5.2`. The AUR package `opentracker-cli` may be on an earlier version.
+This guide covers OpenTracker CLI `1.6.0` and AUR package release `1.6.0-1`. Run `opentracker version` to check the installed CLI.
 
 ## Usage
 
@@ -101,6 +106,7 @@ opentracker fetch deepseek
 opentracker fetch zai
 opentracker fetch copilot
 opentracker fetch kimi
+opentracker fetch cursor
 
 # Force refresh (skip cache)
 opentracker fetch opencode-go --force
@@ -148,7 +154,7 @@ OpenCode session cookies are stored in the operating system keyring; OpenTracker
 
 The keyring must be available and unlocked when logging in and fetching OpenCode usage. If it is locked or unavailable, unlock or configure your desktop/system keyring and retry; OpenTracker will report an error rather than saving credentials in plaintext. Keyring storage reduces accidental exposure but is not protection from malware or other code running as the same user.
 
-OpenCode and local Claude fetch results are cached for 90 seconds. Codex, CLIProxyAPI, OpenRouter, DeepSeek, z.ai, Copilot, Kimi Code, and combined fetches bypass the usage cache. Use `--force` to skip the cache for providers that use it. A successful OpenCode login clears both OpenCode plan caches.
+OpenCode and local Claude fetch results are cached for 90 seconds. Codex, CLIProxyAPI, OpenRouter, DeepSeek, z.ai, Copilot, Kimi Code, Cursor, and combined fetches bypass the usage cache. Use `--force` to skip the cache for providers that use it. A successful OpenCode login clears both OpenCode plan caches.
 
 **Codex** will run the `codex login` command. After authentication completes, you can fetch usage with `opentracker fetch codex`.
 
@@ -159,7 +165,7 @@ opentracker doctor
 opentracker doctor --json
 ```
 
-`opentracker doctor` checks the running binary, the OpenTracker config file, the system keyring, and the CLIProxyAPI setup without changing anything. The report shows the executable by filename and a location category (`system` for `/bin`, `/usr/bin`, or `/usr/local/bin`; `user-local` for `~/.local/bin`; `other` otherwise), never the full path. It also shows the OpenTracker version, whether the config file is readable, and whether the system keyring is available with readable credentials. No credentials or account details are printed, and config or keyring errors are reported without their underlying details.
+`opentracker doctor` checks the running binary, the OpenTracker config file, the system keyring, and the OpenCode and CLIProxyAPI setup without changing anything. The report shows the executable by filename and a location category (`system` for `/bin`, `/usr/bin`, or `/usr/local/bin`; `user-local` for `~/.local/bin`; `other` otherwise), never the full path. The keyring check reads one known OpenTracker entry; it does not validate every provider credential. No credentials or account details are printed, and config or keyring errors are reported without their underlying details.
 
 When a CLIProxyAPI management key is available — saved in the keyring or supplied through `OPENTRACKER_CLIPROXYAPI_KEY` — doctor also contacts the CLIProxyAPI management credentials list once and reports whether the endpoint is reachable and whether it accepts the key. The report notes when the key comes from the environment rather than the keyring. When CLIProxyAPI is not configured, the endpoint checks are reported as not checked rather than failed.
 
@@ -179,11 +185,11 @@ For automation, set `OPENTRACKER_CLIPROXYAPI_KEY`. This environment variable tak
 
 Successful accounts go to stdout as JSON. Per-account failures go to stderr with a safe account-list ordinal, and the command exits with an error status if any account fails. A CLIProxyAPI 429 response asks you to retry later. OpenTracker does not refresh proxy tokens. `fetch all` fetches proxy accounts once and does not repeat them through the Codex or Claude fetch. It prints separate JSON arrays for provider groups, not one combined JSON document. Codex, proxy and combined results bypass cache; Claude's local rate-limit cooldown still applies.
 
-### Codex subscriptions
+### Subscription dates
 
 `opentracker subscriptions codex` reports Codex subscription metadata for proxy credentials through CLIProxyAPI's v8 management API. It uses the same management key and URL configuration as `fetch cliproxyapi`, so no separate login is needed. It prints its own JSON document, separate from fetch output, with one entry per ChatGPT workspace rather than per credential.
 
-Each entry reports only metadata the upstream service returns: a `plan` and a billing cadence such as monthly or annual when recognized, an `activeUntil` period end, a `willRenew` flag only when the live endpoint returns one, and a `source` of `live` (confirmed through the subscriptions endpoint) or `token` (a period end embedded in the credential's token claims, which may not reflect the current subscription state). A missing `willRenew` means renewal is unknown; only the period end is confirmed. The command does not report exact next-payment dates and does not expose renewal or payment actions.
+Each entry reports only metadata the upstream service returns: a `plan` and a billing cadence such as monthly or annual when recognized, an `activeUntil` period end, a `willRenew` flag only when the live endpoint returns one, and a `source` of `live` (confirmed through the subscriptions endpoint) or `token` (a period end embedded in the credential's token claims, which may not reflect the current subscription state). A missing `willRenew` means renewal is unknown. The command does not report exact next-payment dates and does not expose renewal or payment actions.
 
 The read is best-effort. A live read that fails or is unavailable falls back to token claims; a workspace confirmed by neither is omitted from stdout and counted in a warning on stderr. With no eligible Codex credentials, the command prints an empty list. It exits with an error only when workspaces were found but none could be read. A failed subscription lookup does not affect usage fetches. Output does not include the CLIProxyAPI management key or OAuth tokens.
 
@@ -376,17 +382,19 @@ Kimi Code has no login command, and nothing is stored in the system keyring or t
 
 This provider is experimental and has not been verified against a live Kimi Code account. Parsing is covered by fixtures recorded from Kimi Code quota responses, including one where the ratio pool reports zero while the request counters show a full window. The endpoint or its response shape may change without notice, which can break fetches until OpenTracker is updated. A 401 or 403 means Kimi Code rejected the credential; check the credential and region variables, and a 429 asks you to retry later. If no credential is set, the fetch fails with the variables to set. Kimi fetches bypass the usage cache because the credential can change between calls. `fetch all` includes Kimi Code when a credential is set and skips it otherwise.
 
-### Cursor availability (experimental)
+### Cursor usage (experimental, Linux)
 
-`opentracker cursor status` is an experimental diagnostic that reports whether the `cursor-agent` executable is available on `PATH`. It does not run the executable, and it always notes that sign-in status was not checked and that Cursor usage quota is unavailable.
+Run `cursor-agent login` in a terminal, then `opentracker fetch cursor`. There is no `opentracker login cursor`. OpenTracker reads the existing Cursor CLI sign-in to request its personal usage summary. It does not launch the CLI, import browser cookies, read the Cursor desktop database, refresh tokens, or change the sign-in file. If the session is missing, expired, or rejected, sign in again with `cursor-agent login`.
 
-Cursor is not a usage provider: there is no `fetch cursor`, no login, and OpenTracker does not read Cursor credentials, sign-in state, or usage quotas. Use the command only to detect whether Cursor's agent CLI is installed.
+The provider reports a plan usage percentage and cycle end when available, or plan spend in USD when it cannot determine a percentage. It does not infer a weekly limit, report prepaid balance, or fetch team and additional billing details. It bypasses the OpenTracker usage cache. On Linux, `fetch all` skips Cursor when there is no Cursor CLI sign-in file. Cursor's endpoint is undocumented; support is experimental and backed by fixtures, not a live-account test in this environment.
+
+`opentracker cursor status` is unchanged. It only reports whether `cursor-agent` is on `PATH`, without executing it or checking sign-in. Its “Cursor usage quota is unavailable” message is part of that diagnostic, not a result from `fetch cursor`.
 
 ### Normalized usage report and local history
 
 `opentracker fetch <provider|all> --format normalized` prints one JSON document instead of the legacy per-provider arrays. A provider or `all` is required. Every provider is fetched fresh on each run: the usage cache and the `--force` flag do not apply. When CLIProxyAPI is configured, its accounts appear as observations with `transport: "cliproxyapi"` next to the `transport: "direct"` results.
 
-The document has `schemaVersion` (currently 1), `observations`, and `errors`. Each observation reports `provider`, `transport`, `sourceId`, `observedAt`, and the parts the provider actually returned: `windows` (`key`, `usedPercent`, `windowSeconds`, `resetsAt`), `amounts` (`kind`, `value`, `currency`, `period`), `creditUsage`, `billing`, and `experimental` for Kimi Code. For example:
+The document has `schemaVersion` (currently 1), `observations`, and `errors`. Each observation reports `provider`, `transport`, `sourceId`, and `observedAt`. Depending on the provider it may also include `windows` (`key`, `usedPercent`, `windowSeconds`, `resetsAt`), `amounts` (`kind`, `value`, `currency`, `period`), `creditUsage`, or `billing`. Kimi Code and Cursor observations are marked `experimental: true`. For example:
 
 ```json
 {
@@ -411,9 +419,9 @@ Failures are reported in `errors` with an allowlisted code — `unavailable`, `n
 
 `--include-source` (normalized format only) fills `sourceId` for direct observations where OpenTracker can link the request to its actual credential, including supported OpenCode, Codex, Claude, Copilot, DeepSeek, Kimi Code, OpenRouter and z.ai sources. The ID (`v1-` plus 64 hexadecimal characters) is derived with a 32-byte installation key stored privately under `~/.config/opentracker`. No history is written by this flag alone. Proxy accounts and sources without verified identity retain `sourceId: null`.
 
-`--record-history` (normalized format only) additionally saves the fresh observations to a private local history. Recording is opt-in: a plain fetch never writes history. History is stored under `$XDG_STATE_HOME/opentracker/history` (default `~/.local/state/opentracker/history`) as a private file, keeping the latest observation per provider, source, and UTC day for 14 days, capped at 2048 records. Only observations with verified local source IDs are recorded; proxy accounts are never persisted. Each stored point keeps the provider, the opaque source ID, the observation time, and the windows or amounts OpenTracker recognizes for that provider — never credentials, emails, or account labels. If the local identity or history store cannot be opened or written, the report is still printed and the failure is reported as an error.
+`--record-history` (normalized format only) derives source IDs and saves supported observations to a private local history. Recording is opt-in: a plain fetch never writes history. History is stored under `$XDG_STATE_HOME/opentracker/history` (default `~/.local/state/opentracker/history`) as a private file, keeping the latest observation per provider, source, and UTC day for 14 days, capped at 2048 records. Only observations with verified local source IDs are recorded; proxy accounts are never persisted. Each stored point keeps the provider, the opaque source ID, the observation time, and the windows or amounts OpenTracker recognizes for that provider — never credentials, emails, or account labels. If the local identity or history store cannot be opened or written, the report is still printed and the command exits nonzero.
 
-`opentracker history` prints the stored history without fetching anything. Copilot credit-only reports are not part of the current history format. `--include-subscriptions` adds available Codex subscription metadata to normalized Codex, CLIProxyAPI or combined reports, without account IDs. To list both Codex and OpenCode Go subscription dates, use `opentracker subscriptions all`.
+`opentracker history` prints the stored history without fetching anything. Copilot credit-only reports are not part of the current history format. Cursor observations have no verified source ID and are not recorded. `--include-subscriptions` adds available Codex subscription metadata to normalized Codex, CLIProxyAPI or combined reports, without account IDs. To list both Codex and OpenCode Go subscription dates, use `opentracker subscriptions all`.
 
 ### Example output
 
