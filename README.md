@@ -53,6 +53,10 @@ opentracker fetch all --format normalized
 
 This does not record history. If setup fails, run `opentracker doctor`.
 
+Example: `opentracker fetch claude` returns JSON with the five-hour and seven-day usage windows.
+
+<img src="docs/images/claude-fetch.png" width="440" alt="Terminal showing the JSON output of opentracker fetch claude, including usage percentages and reset times" />
+
 ## Providers
 
 Use the provider ID with `opentracker fetch <provider>`. The [provider reference](docs/providers.md) covers setup, credentials, output fields, and limitations.
