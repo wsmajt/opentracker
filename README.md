@@ -12,7 +12,13 @@ A lightweight CLI for tracking AI provider quotas, API balances, and spending.
 
 ## Installation
 
+### Linux binaries
+
+Download the archive for your architecture (`amd64` or `arm64`) and `SHA256SUMS` from [GitHub Releases](https://github.com/wsmajt/opentracker/releases). In the download directory, run `sha256sum --ignore-missing -c SHA256SUMS` and check that your archive reports `OK` before extracting it. Each archive contains the `opentracker` executable.
+
 ### Arch Linux (AUR)
+
+Install [`opentracker-cli`](https://aur.archlinux.org/packages/opentracker-cli):
 
 ```bash
 yay -S opentracker-cli
@@ -27,7 +33,7 @@ make build
 sudo make install
 ```
 
-Run `opentracker version` to check the installed CLI. This guide describes the upcoming CLI `1.6.1`, planned for AUR as `1.6.1-1`. The install command above uses the version currently published on the AUR.
+Run `opentracker version` to check the installed CLI.
 
 ## Quick start
 
@@ -80,7 +86,7 @@ Use the provider ID with `opentracker fetch <provider>`. The [provider reference
 
 - [Provider reference](docs/providers.md) — authentication, per-provider examples and schemas, proxy accounts, and guarded Codex resets.
 - [Command guide](docs/commands.md) — fetch formats, normalized schema v1, local history, subscription dates, local OpenCode stats, and diagnostics.
-- [AUR release checklist](docs/releasing.md) — prepare and verify an `opentracker-cli` package update.
+- [Release checklist](docs/releasing.md) — prepare, publish, and verify a stable Linux CLI release on GitHub and the AUR.
 - [GitHub Wiki](https://github.com/wsmajt/opentracker/wiki) — additional background, including [configuration](https://github.com/wsmajt/opentracker/wiki/Configuration) and the [provider system](https://github.com/wsmajt/opentracker/wiki/Providers).
 
 ## License

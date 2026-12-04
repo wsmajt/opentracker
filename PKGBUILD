@@ -1,8 +1,8 @@
 # Maintainer: wsmajt <kacpermusz@gmail.com>
 pkgname=opentracker-cli
-pkgver=1.6.1
+pkgver=1.6.2
 pkgrel=1
-_version=1.6.1
+_version=1.6.2
 pkgdesc="CLI for tracking AI provider usage limits"
 arch=('x86_64' 'aarch64')
 url="https://github.com/wsmajt/opentracker"

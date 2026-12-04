@@ -123,6 +123,10 @@ For user-visible fetch/login changes, verify both cached and forced fetch paths 
 - Build artifacts such as `./opentracker` and `coverage.out` may appear locally; do not treat them as source files.
 - `.gitignore` currently ignores only `/opentracker`.
 
+## Release coordination
+
+- Follow [the stable release checklist](docs/releasing.md). A stable CLI release is complete only after both GitHub Releases and the AUR have been published and verified against the same immutable tag. This does not apply to ordinary commits on `main`.
+
 ## Agent guidance
 
 - Start by reading `README.md`, `cmd/`, and `internal/app/` for behavior-level changes.
