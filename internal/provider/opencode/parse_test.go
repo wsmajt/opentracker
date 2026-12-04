@@ -1,11 +1,49 @@
 package opencode
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestGoUsageSubscriptionJSON(t *testing.T) {
+	const meters = `"meters":{"fiveHour":{"usedMicroCents":25,"limitMicroCents":100}}`
+	const ends = `"endsAt":"2026-12-10T12:00:00.125+02:00",`
+	const active = `"activeUntil":"2026-12-10T10:00:00.125Z"`
+	for _, tc := range []struct{ name, payload, want string }{
+		{"confirmed cancellation", `{"access":{` + ends + `"cancelAtPeriodEnd":true,` + meters + `}}`, `{` + active + `,"willRenew":false,"source":"live"}`},
+		{"unknown renewal", `{"access":{` + ends + meters + `}}`, `{` + active + `,"source":"live"}`},
+		{"invalid cancellation flag", `{"cancelAtPeriodEnd":"true","access":{` + ends + meters + `}}`, ""},
+		{"invalid end date", `{"access":{"endsAt":"invalid",` + meters + `}}`, ""},
+		{"missing end date", `{"access":{` + meters + `}}`, ""},
+		{"HTML fallback", sampleHTML, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := OpenCodeProvider{plan: "go"}
+			parsed, err := p.Parse(tc.payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			usage := parsed.(GoUsage)
+			if usage.Rolling == nil || (tc.payload != sampleHTML && usage.Rolling.UsedPercent != 25) {
+				t.Fatalf("unexpected rolling meter: %+v", usage.Rolling)
+			}
+			body, err := json.Marshal(usage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(body, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(fields["subscription"]); got != tc.want {
+				t.Errorf("subscription = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 const sampleHTML = `<div data-slot="usage"><div data-slot="usage-item"><div data-slot="usage-header"><span data-slot="usage-label">Użycie kroczące</span><span data-slot="usage-value"><!--$-->1<!--/-->%</span></div><div data-slot="progress"><div data-slot="progress-bar" style="width:1%"></div></div><span data-slot="reset-time"><!--$-->Resetuje się za<!--/--> <!--$-->4 godzin(y) 19 minut(y)<!--/--></span></div><div data-slot="usage-item"><div data-slot="usage-header"><span data-slot="usage-label">Użycie tygodniowe</span><span data-slot="usage-value"><!--$-->0<!--/-->%</span></div><div data-slot="progress"><div data-slot="progress-bar" style="width:0%"></div></div><span data-slot="reset-time"><!--$-->Resetuje się za<!--/--> <!--$-->3 dni 23 godzin(y)<!--/--></span></div><div data-slot="usage-item"><div data-slot="usage-header"><span data-slot="usage-label">Użycie miesięczne</span><span data-slot="usage-value"><!--$-->0<!--/-->%</span></div><div data-slot="progress"><div data-slot="progress-bar" style="width:0%"></div></div><span data-slot="reset-time"><!--$-->Resetuje się za<!--/--> <!--$-->30 dni 21 godzin(y)<!--/--></span></div></div>`
 

@@ -95,9 +95,9 @@ type goStatusResponse struct {
 }
 
 type goAccessJSON struct {
-	StartsAt *time.Time   `json:"startsAt"`
-	EndsAt   *time.Time   `json:"endsAt"`
-	Meters   goMetersJSON `json:"meters"`
+	StartsAt *time.Time      `json:"startsAt"`
+	EndsAt   json.RawMessage `json:"endsAt"`
+	Meters   goMetersJSON    `json:"meters"`
 }
 
 type goMetersJSON struct {
@@ -119,18 +119,33 @@ type goMeterJSON struct {
 // console UI.
 func ParseGoStatusJSON(payload string) (GoUsage, error) {
 	var status goStatusResponse
-	if err := json.Unmarshal([]byte(payload), &status); err != nil {
+	body := []byte(payload)
+	if err := json.Unmarshal(body, &status); err != nil {
 		return GoUsage{}, fmt.Errorf("invalid go status JSON: %w", err)
 	}
 	if status.Access == nil {
 		return GoUsage{}, fmt.Errorf("no usage meters found in go status response")
 	}
 	meters := status.Access.Meters
-	return GoUsage{
+	var endsAt *time.Time
+	if len(status.Access.EndsAt) > 0 {
+		if err := json.Unmarshal(status.Access.EndsAt, &endsAt); err != nil {
+			endsAt = nil
+		}
+	}
+	usage := GoUsage{
 		Rolling: usageWindowFromMeter(meters.FiveHour, meters.FiveHour.ResetsAt),
 		Weekly:  usageWindowFromMeter(meters.Week, meters.Week.ResetsAt),
-		Monthly: usageWindowFromMeter(meters.Month, status.Access.EndsAt),
-	}, nil
+		Monthly: usageWindowFromMeter(meters.Month, endsAt),
+	}
+	if subscription, err := parseGoSubscription(body); err == nil {
+		usage.Subscription = &GoSubscriptionDTO{
+			ActiveUntil: subscription.ActiveUntil,
+			WillRenew:   subscription.WillRenew,
+			Source:      "live",
+		}
+	}
+	return usage, nil
 }
 
 func usageWindowFromMeter(meter goMeterJSON, resetsAt *time.Time) *UsageWindow {

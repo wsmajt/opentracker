@@ -15,9 +15,16 @@ type ZenUsage struct {
 
 // GoUsage represents OpenCode Go plan usage data.
 type GoUsage struct {
-	Rolling *UsageWindow `json:"rolling,omitempty"`
-	Weekly  *UsageWindow `json:"weekly,omitempty"`
-	Monthly *UsageWindow `json:"monthly,omitempty"`
+	Rolling      *UsageWindow       `json:"rolling,omitempty"`
+	Weekly       *UsageWindow       `json:"weekly,omitempty"`
+	Monthly      *UsageWindow       `json:"monthly,omitempty"`
+	Subscription *GoSubscriptionDTO `json:"subscription,omitempty"`
+}
+
+type GoSubscriptionDTO struct {
+	ActiveUntil string `json:"activeUntil"`
+	WillRenew   *bool  `json:"willRenew,omitempty"`
+	Source      string `json:"source"`
 }
 
 // ZenBilling represents OpenCode Zen (pay-as-you-go) billing data returned by
