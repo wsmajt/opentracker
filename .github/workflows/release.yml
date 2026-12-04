@@ -1,0 +1,162 @@
+name: Linux release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag, for example v1.6.1. Run this workflow from main.
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: linux-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      commit: ${{ steps.tag.outputs.commit }}
+      object: ${{ steps.tag.outputs.object }}
+    steps:
+      - name: Resolve the tag to a commit
+        id: tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != wsmajt/opentracker ]]; then
+            echo 'This workflow only releases wsmajt/opentracker.' >&2
+            exit 1
+          fi
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch)
+              if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+                echo 'Run manual releases from main.' >&2
+                exit 1
+              fi
+              tag="$INPUT_TAG"
+              ;;
+            push)
+              if [[ "$GITHUB_REF" != refs/tags/* ]]; then
+                echo 'Expected a tag push.' >&2
+                exit 1
+              fi
+              tag="${GITHUB_REF#refs/tags/}"
+              ;;
+            *) exit 1 ;;
+          esac
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Use a stable tag in the form vMAJOR.MINOR.PATCH.' >&2
+            exit 1
+          fi
+
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object | [.type, .sha] | @tsv')
+          read -r type sha <<< "$object"
+          tag_sha="$sha"
+          while [[ "$type" == tag ]]; do
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.object | [.type, .sha] | @tsv')
+            read -r type sha <<< "$object"
+          done
+          if [[ "$type" != commit || ! "$sha" =~ ^[0-9a-f]{40}$ || ! "$tag_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Tag $tag does not resolve to a commit." >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_SHA" != "$sha" && "$GITHUB_SHA" != "$tag_sha" ]]; then
+            echo "Tag $tag no longer matches the push event." >&2
+            exit 1
+          fi
+          printf 'tag=%s\ncommit=%s\nobject=%s\n' "$tag" "$sha" "$tag_sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and verify the Linux binary
+        shell: bash
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          ARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          if [[ "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" != "linux/$ARCH" ]]; then
+            echo "Expected a native Linux $ARCH runner." >&2
+            exit 1
+          fi
+          package=$(mktemp -d "$RUNNER_TEMP/opentracker.XXXXXX")
+          mkdir -p "$RUNNER_TEMP/release"
+          make build VERSION="${TAG#v}" BINARY="$package/opentracker" GOOS=linux GOARCH="$ARCH"
+          version=$("$package/opentracker" version)
+          if [[ "$version" != "opentracker ${TAG#v}" ]]; then
+            printf 'Unexpected binary version: %s\n' "$version" >&2
+            exit 1
+          fi
+          tar -czf "$RUNNER_TEMP/release/opentracker-${TAG}-linux-${ARCH}.tar.gz" -C "$package" opentracker
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/release/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Create the draft release
+        shell: bash
+        working-directory: ${{ runner.temp }}/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          COMMIT: ${{ needs.resolve.outputs.commit }}
+          TAG_OBJECT: ${{ needs.resolve.outputs.object }}
+        run: |
+          amd64="opentracker-${TAG}-linux-amd64.tar.gz"
+          arm64="opentracker-${TAG}-linux-arm64.tar.gz"
+          sha256sum -- "$amd64" "$arm64" > SHA256SUMS
+
+          matches=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | .html_url')
+          if [[ -n "$matches" ]]; then
+            printf 'A release already exists for %s. No assets were changed.\n%s\n' "$TAG" "$matches" >&2
+            exit 1
+          fi
+          current_object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')
+          if [[ "$current_object" != "$TAG_OBJECT" ]]; then
+            echo "Tag $TAG moved after the build started. No release was created." >&2
+            exit 1
+          fi
+          gh release create "$TAG" "$amd64" "$arm64" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag --target "$COMMIT" --title "$TAG" --generate-notes
